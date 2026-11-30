@@ -785,15 +785,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             _currentPath.value = path
             _fileError.value = null
             try {
-                val target = if (path.endsWith("/")) path else "$path/"
-                val result = conn.shellCommand(fsCommand("ls -la ${shellQuote(target)}"))
-                val entries = result.lines().mapNotNull { parseLsLine(it, path) }
-                _files.value = entries.sortedWith(
-                    compareByDescending<FileEntry> { it.isDirectory }.thenBy { it.name.lowercase() }
-                )
-                if (entries.isEmpty() && result.contains("Permission denied")) {
-                    _fileError.value = "Permission denied"
-                }
+                val output = conn.shellCommand(fsCommand(DirectoryListing.command(path)))
+                val listing = DirectoryListing.parse(output, path)
+                _files.value = listing.entries
+                _fileError.value = listing.error
             } catch (e: Exception) {
                 _files.value = emptyList()
                 _fileError.value = e.message ?: "Failed to list directory"
@@ -1523,9 +1518,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun listRootDirectory(path: String, onResult: (List<FileEntry>) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val conn = connection ?: return@launch
-            val cmd = "ls -la ${shellQuote(if (path.endsWith("/")) path else "$path/")}"
+            val cmd = DirectoryListing.command(path)
             val out = conn.shellCommand(if (_rootStatus.value.granted) suCommand(cmd) else cmd)
-            val entries = out.lines().mapNotNull { parseLsLine(it, path) }
+            val entries = DirectoryListing.parse(out, path).entries
                 .filter { !it.isDirectory }
                 .sortedByDescending { it.date }
             withContext(Dispatchers.Main) { onResult(entries) }
@@ -1706,24 +1701,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private fun progressOf(done: Long, total: Long): Float? =
         if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
 
-    private fun parseLsLine(line: String, dir: String): FileEntry? {
-        val m = LS_REGEX.find(line.trim()) ?: return null
-        val perms = m.groupValues[1]
-        var name = m.groupValues[6]
-        val isLink = perms.startsWith("l")
-        if (isLink) name = name.substringBefore(" -> ")
-        if (name == "." || name == "..") return null
-        return FileEntry(
-            name = name,
-            path = joinPath(dir, name),
-            isDirectory = perms.startsWith("d") || isLink,
-            size = m.groupValues[3].trim().toLongOrNull() ?: 0,
-            permissions = perms,
-            date = "${m.groupValues[4]} ${m.groupValues[5]}",
-            isLink = isLink
-        )
-    }
-
     override fun onCleared() {
         super.onCleared()
         discovery.stop()
@@ -1740,9 +1717,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         private val PERMISSION_REGEX = Regex("^[A-Za-z0-9._]+$")
         private val LOG_REGEX =
             Regex("^(\\d{2}-\\d{2})\\s+(\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+(\\d+)\\s+(\\d+)\\s+([VDIWEF])\\s+(.+?):\\s*(.*)$")
-        private val LS_REGEX =
-            Regex("^([-dlcbps][^\\s]{9,})\\s+(?:\\d+\\s+)?\\S+\\s+(\\S+)\\s+([\\d,\\s]*?)\\s*(\\d{4}-\\d{2}-\\d{2})\\s+(\\d{2}:\\d{2})\\s+(.+)$")
-
         fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
         fun joinPath(dir: String, name: String): String =
