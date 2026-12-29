@@ -1,6 +1,7 @@
 package com.adbcontroller.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -67,7 +68,7 @@ fun AppNavigation(viewModel: DeviceViewModel) {
 
     LaunchedEffect(connectionState) {
         val route = navController.currentDestination?.route ?: return@LaunchedEffect
-        val online = connectionState is ConnectionState.Connected || connectionState is ConnectionState.Connecting
+        val online = connectionState is ConnectionState.Connected
         if (!online && route !in Routes.offline) {
             navController.navigate(Routes.CONNECTION) {
                 popUpTo(navController.graph.id) { inclusive = true }
@@ -88,10 +89,10 @@ fun AppNavigation(viewModel: DeviceViewModel) {
         NavHost(
             navController = navController,
             startDestination = Routes.CONNECTION,
-            enterTransition = { slideInHorizontally(initialOffsetX = { it / 6 }) + fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { slideOutHorizontally(targetOffsetX = { it / 6 }) + fadeOut() }
+            enterTransition = { slideInHorizontally(tween(240)) { it / 12 } + fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(110)) },
+            popEnterTransition = { fadeIn(tween(190)) },
+            popExitTransition = { slideOutHorizontally(tween(210)) { it / 12 } + fadeOut(tween(130)) }
         ) {
             composable(Routes.CONNECTION) {
                 ConnectionScreen(

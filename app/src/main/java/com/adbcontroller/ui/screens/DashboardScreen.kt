@@ -12,14 +12,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -29,14 +33,14 @@ import com.adbcontroller.ui.components.AccentColors
 import com.adbcontroller.ui.components.ConfirmDialog
 import com.adbcontroller.ui.components.FunctionButton
 import com.adbcontroller.ui.components.SectionHeader
-import com.adbcontroller.ui.components.ThemeToggleButton
 import com.adbcontroller.viewmodel.DeviceInfo
 import com.adbcontroller.viewmodel.DeviceViewModel
 
 private data class DashboardAction(
+    val id: String,
     val icon: ImageVector,
     val label: String,
-    val tint: Color,
+    val destructive: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -58,36 +62,67 @@ fun DashboardScreen(
     }
 
     val control = listOf(
-        DashboardAction(Icons.Default.TouchApp, "Remote Control", AccentColors.Purple) { onNavigate("remote") },
-        DashboardAction(Icons.Default.Terminal, "Shell", AccentColors.Green) { onNavigate("shell") },
-        DashboardAction(Icons.Default.Tune, "Quick Settings", AccentColors.Indigo) { onNavigate("quick_settings") },
-        DashboardAction(Icons.Default.Screenshot, "Screenshot", AccentColors.Pink) { onNavigate("screenshot") }
+        DashboardAction("remote", Icons.Outlined.TouchApp, "Remote Control") { onNavigate("remote") },
+        DashboardAction("shell", Icons.Outlined.Terminal, "Shell") { onNavigate("shell") },
+        DashboardAction("quick_settings", Icons.Outlined.Tune, "Quick Settings") { onNavigate("quick_settings") },
+        DashboardAction("screenshot", Icons.Outlined.Screenshot, "Screenshot") { onNavigate("screenshot") }
     )
     val manage = listOf(
-        DashboardAction(Icons.Default.Apps, "Apps", AccentColors.Blue) { onNavigate("packages") },
-        DashboardAction(Icons.Default.InstallMobile, "Install APK", AccentColors.Teal) {
+        DashboardAction("packages", Icons.Outlined.Apps, "Apps") { onNavigate("packages") },
+        DashboardAction("install", Icons.Outlined.InstallMobile, "Install APK") {
             apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
         },
-        DashboardAction(Icons.Default.Folder, "Files", AccentColors.Orange) { onNavigate("files") },
-        DashboardAction(Icons.Default.Memory, "Processes", AccentColors.Cyan) { onNavigate("processes") }
+        DashboardAction("files", Icons.Outlined.Folder, "Files") { onNavigate("files") },
+        DashboardAction("processes", Icons.Outlined.Memory, "Processes") { onNavigate("processes") }
     )
     val diagnostics = listOf(
-        DashboardAction(Icons.Default.Info, "Device Info", AccentColors.Blue) { onNavigate("device_info") },
-        DashboardAction(Icons.Default.BugReport, "Logcat", AccentColors.Red) { onNavigate("logcat") },
-        DashboardAction(Icons.Default.BatteryChargingFull, "Battery", AccentColors.Lime) { onNavigate("battery") },
-        DashboardAction(Icons.Default.NetworkCheck, "Network", AccentColors.Indigo) { onNavigate("network") },
-        DashboardAction(Icons.AutoMirrored.Filled.ListAlt, "Properties", AccentColors.Slate) { onNavigate("properties") }
+        DashboardAction("device_info", Icons.Outlined.Info, "Device Info") { onNavigate("device_info") },
+        DashboardAction("logcat", Icons.Outlined.BugReport, "Logcat") { onNavigate("logcat") },
+        DashboardAction("battery", Icons.Outlined.BatteryChargingFull, "Battery") { onNavigate("battery") },
+        DashboardAction("network", Icons.Outlined.NetworkCheck, "Network") { onNavigate("network") },
+        DashboardAction("properties", Icons.AutoMirrored.Outlined.ListAlt, "Properties") { onNavigate("properties") }
     )
     val root = listOf(
-        DashboardAction(Icons.Default.AdminPanelSettings, "Root & Modules", AccentColors.Purple) { onNavigate("root") },
-        DashboardAction(Icons.Default.Speed, "Performance", AccentColors.Orange) { onNavigate("performance") },
-        DashboardAction(Icons.Default.MonitorHeart, "Diagnostics", AccentColors.Red) { onNavigate("diagnostics") },
-        DashboardAction(Icons.Default.DeveloperBoard, "Kernel Log", AccentColors.Slate) { onNavigate("kernel_log") }
+        DashboardAction("root", Icons.Outlined.AdminPanelSettings, "Root & Modules") { onNavigate("root") },
+        DashboardAction("performance", Icons.Outlined.Speed, "Performance") { onNavigate("performance") },
+        DashboardAction("diagnostics", Icons.Outlined.MonitorHeart, "Diagnostics") { onNavigate("diagnostics") },
+        DashboardAction("kernel_log", Icons.Outlined.DeveloperBoard, "Kernel Log") { onNavigate("kernel_log") }
     )
     val power = listOf(
-        DashboardAction(Icons.Default.RestartAlt, "Reboot", AccentColors.Red) { showRebootDialog = true },
-        DashboardAction(Icons.Default.Wifi, "WiFi ADB", AccentColors.Cyan) { onNavigate("wifi_adb") }
+        DashboardAction("reboot", Icons.Outlined.RestartAlt, "Reboot", destructive = true) { showRebootDialog = true },
+        DashboardAction("wifi_adb", Icons.Outlined.Wifi, "WiFi ADB") { onNavigate("wifi_adb") }
     )
+
+    val pinned by viewModel.pinned.collectAsState()
+    var editPins by remember { mutableStateOf(false) }
+    val sections = listOf(
+        "Control" to control, "Manage" to manage, "Diagnostics" to diagnostics,
+        "Root" to root, "Power & connection" to power
+    )
+    val tools = sections.flatMap { it.second }
+    if (editPins) {
+        AlertDialog(
+            onDismissRequest = { editPins = false },
+            title = { Text("Pin tools") },
+            text = {
+                LazyColumn {
+                    items(tools, key = { it.id }) { tool ->
+                        val checked = tool.id in pinned
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .toggleable(checked, role = Role.Checkbox) { viewModel.togglePin(tool.id) },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(tool.icon, null)
+                            Text(tool.label, Modifier.weight(1f).padding(horizontal = 12.dp))
+                            Checkbox(checked, onCheckedChange = null)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { editPins = false }) { Text("Done") } }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -114,7 +149,9 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    ThemeToggleButton(viewModel)
+                    IconButton(onClick = { editPins = true }) {
+                        Icon(Icons.Outlined.PushPin, "Pin tools")
+                    }
                     IconButton(onClick = { showDisconnectConfirm = true }) {
                         Icon(
                             Icons.Default.LinkOff,
@@ -149,22 +186,21 @@ fun DashboardScreen(
         }
     ) { padding ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 104.dp),
+            columns = GridCells.Adaptive(minSize = 148.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 DeviceHeroCard(deviceInfo, onClick = { onNavigate("device_info") })
             }
-            section("Control", control)
-            section("Manage", manage)
-            section("Diagnostics", diagnostics)
-            section("Root", root)
-            section("Power & connection", power)
+            section("Pinned", tools.filter { it.id in pinned }, true, viewModel::togglePin)
+            sections.forEach { (title, actions) ->
+                section(title, actions.filterNot { it.id in pinned }, false, viewModel::togglePin)
+            }
         }
     }
 
@@ -190,15 +226,16 @@ fun DashboardScreen(
     }
 }
 
-private fun LazyGridScope.section(title: String, actions: List<DashboardAction>) {
+private fun LazyGridScope.section(
+    title: String, actions: List<DashboardAction>, pinned: Boolean, onPin: (String) -> Unit
+) {
+    if (actions.isEmpty()) return
     item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader(title) }
     actions.forEach { action ->
-        item {
+        item(key = action.id) {
             FunctionButton(
-                icon = action.icon,
-                label = action.label,
-                iconTint = action.tint,
-                onClick = action.onClick
+                action.icon, action.label, action.onClick, pinned,
+                onPin = { onPin(action.id) }, destructive = action.destructive
             )
         }
     }
@@ -207,107 +244,38 @@ private fun LazyGridScope.section(title: String, actions: List<DashboardAction>)
 @Composable
 private fun DeviceHeroCard(info: DeviceInfo, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val manufacturer = info.manufacturer.replaceFirstChar { it.uppercase() }
+    val name = if (info.model.startsWith(manufacturer, true)) info.model else "$manufacturer ${info.model}"
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))
-                )
-                .padding(20.dp)
-        ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.surface.copy(alpha = 0.55f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.PhoneAndroid,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(30.dp)
+                Icon(Icons.Outlined.PhoneAndroid, null, tint = scheme.primary)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        name.ifBlank { "Reading device info…" }, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    if (info.model.isBlank()) {
+                    if (info.androidVersion.isNotBlank()) {
                         Text(
-                            "Reading device info…",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onPrimaryContainer
-                        )
-                    } else {
-                        val maker = info.manufacturer.replaceFirstChar { it.uppercase() }
-                        Text(
-                            if (info.model.startsWith(maker, ignoreCase = true)) info.model else "$maker ${info.model}",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            listOf(
-                                "Android ${info.androidVersion}",
-                                "API ${info.sdkVersion}",
-                                info.cpuArch
-                            ).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            "Android ${info.androidVersion} · API ${info.sdkVersion} · ${info.cpuArch}",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
                         )
                     }
                 }
-                Icon(
-                    Icons.Default.ChevronRight,
-                    contentDescription = "Device details",
-                    tint = scheme.onPrimaryContainer.copy(alpha = 0.7f)
-                )
+                Icon(Icons.Default.ChevronRight, "Device details", tint = scheme.onSurfaceVariant)
             }
-
             if (info.model.isBlank()) {
-                Spacer(Modifier.height(16.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val battery = info.batteryLevel.toIntOrNull()
-                    StatMeter(
-                        icon = if (info.batteryStatus.equals("Charging", true)) Icons.Default.BatteryChargingFull
-                        else Icons.Default.BatteryFull,
-                        label = "Battery",
-                        value = battery?.let { "$it%" } ?: "—",
-                        fraction = battery?.div(100f),
-                        color = when {
-                            battery == null -> AccentColors.Slate
-                            battery <= 15 -> AccentColors.Red
-                            battery <= 35 -> AccentColors.Amber
-                            else -> AccentColors.Green
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatMeter(
-                        icon = Icons.Default.Memory,
-                        label = "RAM",
-                        value = if (info.ramUsedPercent >= 0) "${info.ramUsedPercent}%" else "—",
-                        fraction = info.ramUsedPercent.takeIf { it >= 0 }?.div(100f),
-                        color = AccentColors.Indigo,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatMeter(
-                        icon = Icons.Default.Storage,
-                        label = "Storage",
-                        value = if (info.storageUsedPercent >= 0) "${info.storageUsedPercent}%" else "—",
-                        fraction = info.storageUsedPercent.takeIf { it >= 0 }?.div(100f),
-                        color = AccentColors.Orange,
-                        modifier = Modifier.weight(1f)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val battery = info.batteryLevel.toIntOrNull() ?: -1
+                    Meter("Battery", battery, if (battery in 0..15) scheme.error else scheme.primary)
+                    Meter("RAM", info.ramUsedPercent, scheme.primary)
+                    Meter("Storage", info.storageUsedPercent, scheme.primary)
                 }
             }
         }
@@ -315,41 +283,15 @@ private fun DeviceHeroCard(info: DeviceInfo, onClick: () -> Unit) {
 }
 
 @Composable
-private fun StatMeter(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    fraction: Float?,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
-            .padding(10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
+private fun RowScope.Meter(label: String, percent: Int, color: Color) {
+    Column(Modifier.weight(1f)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (percent in 0..100) "$percent%" else "—", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(5.dp))
         LinearProgressIndicator(
-            progress = { fraction ?: 0f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp)),
-            color = color,
-            trackColor = color.copy(alpha = 0.18f),
-            drawStopIndicator = {}
+            progress = { percent.coerceIn(0, 100) / 100f },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+            color = color, trackColor = color.copy(alpha = 0.14f), drawStopIndicator = {}
         )
     }
 }

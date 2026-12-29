@@ -186,7 +186,7 @@ private fun CoreRow(core: CpuCore) {
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(Icons.Default.Memory, if (core.online) AccentColors.Indigo else AccentColors.Slate, size = 34.dp)
+                IconBadge(Icons.Default.Memory, if (core.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, size = 34.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("CPU ${core.id}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -346,7 +346,7 @@ fun DiagnosticsScreen(
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconBadge(Icons.Default.BatteryChargingFull, AccentColors.Lime)
+                                IconBadge(Icons.Default.BatteryChargingFull)
                                 Spacer(Modifier.width(12.dp))
                                 Text("Battery usage stats", style = MaterialTheme.typography.titleSmall)
                             }

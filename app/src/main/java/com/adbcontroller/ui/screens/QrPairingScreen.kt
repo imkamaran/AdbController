@@ -38,6 +38,7 @@ fun QrPairingScreen(
 ) {
     val pairingState by viewModel.pairingState.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
+    var port by remember { mutableStateOf("") }
     var nonce by remember { mutableIntStateOf(0) }
 
     // Same format Android Studio uses: the target scans it, then advertises a pairing
@@ -74,7 +75,7 @@ fun QrPairingScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { nonce++ }, enabled = pairingState !is PairingState.Success) {
+                    IconButton(onClick = { nonce++ }, enabled = connectionState !is ConnectionState.Connecting) {
                         Icon(Icons.Default.Refresh, contentDescription = "New QR code")
                     }
                 }
@@ -133,9 +134,22 @@ fun QrPairingScreen(
                 textAlign = TextAlign.Center
             )
 
-            Box(Modifier.fillMaxWidth()) {
-                PairingStatusCard(state = pairingState, connectionState = connectionState)
+            val paired = pairingState as? PairingState.Success
+            if (paired?.needsConnectPort == true) {
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                    singleLine = true, label = { Text("Connect port for ${paired.host}") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    )
+                )
             }
+            PairingStatusCard(
+                state = pairingState, connectionState = connectionState,
+                canConnect = (port.toIntOrNull() ?: 0) in 1..65535,
+                onConnect = { if (paired != null) viewModel.connectPaired(paired.host, port.toInt()) }
+            )
 
             Spacer(Modifier.height(16.dp))
         }

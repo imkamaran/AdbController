@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 
 enum class ConnectionType { WIFI, USB }
 
@@ -53,6 +53,30 @@ class AppPreferences(context: Context) {
     var dynamicColor: Boolean
         get() = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
         set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, value).apply()
+
+    var accent: Int?
+        get() = if (prefs.contains("accent")) prefs.getInt("accent", 0) else null
+        set(value) {
+            val edit = prefs.edit()
+            if (value == null) edit.remove("accent") else edit.putInt("accent", value)
+            edit.apply()
+        }
+
+    var pinned: Set<String>
+        get() = prefs.getStringSet("pinned", null).orEmpty().toSet()
+        set(value) = prefs.edit().putStringSet("pinned", value).apply()
+
+    var favorites: Set<String>
+        get() = prefs.getStringSet("shell_favorites", null).orEmpty().toSortedSet()
+        set(value) = prefs.edit().putStringSet("shell_favorites", value).apply()
+
+    var autoReconnect: Boolean
+        get() = prefs.getBoolean("auto_reconnect", true)
+        set(value) = prefs.edit().putBoolean("auto_reconnect", value).apply()
+
+    var background: Boolean
+        get() = prefs.getBoolean("background", false)
+        set(value) = prefs.edit().putBoolean("background", value).apply()
 
     fun loadRecentDevices(): List<RecentDevice> {
         val raw = prefs.getString(KEY_RECENT, null) ?: return emptyList()

@@ -90,6 +90,10 @@ class AdbServiceDiscovery(context: Context) {
     private val discoveryListeners = mutableListOf<NsdManager.DiscoveryListener>()
     private val pendingResolves = ArrayDeque<Pair<NsdServiceInfo, AdbService.Type>>()
     private var resolving = false
+    private var generation = 0
+    private val present = mutableSetOf<Pair<String, AdbService.Type>>()
+    private val wifi = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+    private var multicast: android.net.wifi.WifiManager.MulticastLock? = null
     private val lock = Any()
 
     private val _services = MutableStateFlow<List<AdbService>>(emptyList())
@@ -98,6 +102,10 @@ class AdbServiceDiscovery(context: Context) {
     fun start() {
         synchronized(lock) {
             if (discoveryListeners.isNotEmpty()) return
+            // Some Wi-Fi chipsets filter multicast packets while the screen is idle.
+            multicast = runCatching {
+                wifi?.createMulticastLock("adbcontroller:pairing")?.apply { acquire() }
+            }.getOrNull()
             discover(PAIRING_SERVICE, AdbService.Type.PAIRING)
             discover(CONNECT_SERVICE, AdbService.Type.CONNECT)
         }
@@ -107,6 +115,10 @@ class AdbServiceDiscovery(context: Context) {
         synchronized(lock) {
             discoveryListeners.forEach { runCatching { nsd.stopServiceDiscovery(it) } }
             discoveryListeners.clear()
+            generation++
+            present.clear()
+            runCatching { multicast?.release() }
+            multicast = null
             pendingResolves.clear()
             resolving = false
             _services.value = emptyList()
@@ -117,18 +129,28 @@ class AdbServiceDiscovery(context: Context) {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {}
             override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                synchronized(lock) { discoveryListeners.remove(this) }
+            }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
 
             override fun onServiceFound(info: NsdServiceInfo) {
                 synchronized(lock) {
+                    if (this !in discoveryListeners) return
+                    present.add(info.serviceName to type)
+                    pendingResolves.removeAll { it.first.serviceName == info.serviceName && it.second == type }
                     pendingResolves.addLast(info to type)
                     resolveNext()
                 }
             }
 
             override fun onServiceLost(info: NsdServiceInfo) {
-                _services.value = _services.value.filterNot { it.name == info.serviceName && it.type == type }
+                synchronized(lock) {
+                    if (this !in discoveryListeners) return
+                    present.remove(info.serviceName to type)
+                    pendingResolves.removeAll { it.first.serviceName == info.serviceName && it.second == type }
+                    _services.value = _services.value.filterNot { it.name == info.serviceName && it.type == type }
+                }
             }
         }
         discoveryListeners += listener
@@ -140,25 +162,34 @@ class AdbServiceDiscovery(context: Context) {
         if (resolving) return
         val (info, type) = pendingResolves.removeFirstOrNull() ?: return
         resolving = true
-        @Suppress("DEPRECATION")
-        nsd.resolveService(info, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = finishResolve()
+        val session = generation
+        val listener = object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = finishResolve(session, null)
 
             override fun onServiceResolved(info: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
                 val host = info.host?.hostAddress
-                if (host != null && info.port > 0) {
-                    val service = AdbService(info.serviceName, type, host, info.port)
-                    _services.value = _services.value
-                        .filterNot { it.name == service.name && it.type == type } + service
-                }
-                finishResolve()
+                val service = if (host != null && info.port in 1..65535) {
+                    AdbService(info.serviceName, type, host, info.port)
+                } else null
+                finishResolve(session, service)
             }
-        })
+        }
+        @Suppress("DEPRECATION")
+        try {
+            nsd.resolveService(info, listener)
+        } catch (_: RuntimeException) {
+            finishResolve(session, null)
+        }
     }
 
-    private fun finishResolve() {
+    private fun finishResolve(session: Int, service: AdbService?) {
         synchronized(lock) {
+            if (session != generation) return
+            if (service != null && (service.name to service.type) in present) {
+                _services.value = _services.value
+                    .filterNot { it.name == service.name && it.type == service.type } + service
+            }
             resolving = false
             resolveNext()
         }

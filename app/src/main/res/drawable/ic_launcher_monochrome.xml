@@ -1,25 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Shared opaque silhouette. The eyes and terminal prompt are transparent cutouts. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="60"
+    android:viewportHeight="60">
     <path
-        android:pathData="M44,27.5 H64 A5.5,5.5 0 0,1 69.5,33 V75 A5.5,5.5 0 0,1 64,80.5 H44 A5.5,5.5 0 0,1 38.5,75 V33 A5.5,5.5 0 0,1 44,27.5 Z"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3"
-        android:fillColor="#00000000" />
+        android:pathData="M18.5,11 L13.9,4.8 M41.5,11 L46.1,4.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round" />
     <path
-        android:pathData="M45.5,45 L51.5,50.5 L45.5,56"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6.2,21.8 C8.3,12.9 17.7,7 30,7 C42.3,7 51.7,12.9 53.8,21.8
+            Q54.3,24 52,24 H8 Q5.7,24 6.2,21.8 Z
+            M17.8,16.8 a2.55,2.55 0,1 1,5.1 0 a2.55,2.55 0,1 1,-5.1 0 Z
+            M37.1,16.8 a2.55,2.55 0,1 1,5.1 0 a2.55,2.55 0,1 1,-5.1 0 Z" />
     <path
-        android:pathData="M54,56 L61,56"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M8,27.5 H52 Q54,27.5 54,29.5 V45.5 Q54,55 44.5,55 H15.5 Q6,55 6,45.5 V29.5 Q6,27.5 8,27.5 Z
+            M16.05,36.85 A2.2,2.2 0,0 1,18.95 33.55 L25.85,39.35 Q27.8,41 25.85,42.65
+            L18.95,48.45 A2.2,2.2 0,0 1,16.05 45.15 L21,41 Z
+            M32.2,44.6 H41.8 A2.2,2.2 0,0 1,41.8 49 H32.2 A2.2,2.2 0,0 1,32.2 44.6 Z" />
 </vector>

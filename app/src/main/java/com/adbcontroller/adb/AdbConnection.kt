@@ -40,7 +40,7 @@ class AdbConnection private constructor(
     @Volatile
     var onClosed: (() -> Unit)? = null
 
-    suspend fun connect() {
+    suspend fun connect(onAuthorization: () -> Unit = {}) {
         val banner = "host::features=cmd,stat_v2,ls_v2,fixed_push_mkdir,apex,abb,abb_exec"
         val cnxn = AdbMessage(
             AdbMessage.A_CNXN,
@@ -91,6 +91,7 @@ class AdbConnection private constructor(
                             sentPublicKey = true
                             // The user now has to approve the key on the target; allow time for the dialog.
                             transport.setReadTimeout(AUTH_PROMPT_TIMEOUT_MS)
+                            onAuthorization()
                         }
                         else -> {
                             // Key approved: sign the fresh token the daemon issued after approval.
@@ -111,24 +112,15 @@ class AdbConnection private constructor(
         streams[localId] = stream
 
         val payload = "$destination\u0000".toByteArray(Charsets.UTF_8)
-        sendMessage(AdbMessage(AdbMessage.A_OPEN, localId, 0, payload))
-
-        var waited = 0
-        while (stream.remoteId == 0 && !stream.isClosed && waited < 10000) {
-            delay(10)
-            waited += 10
+        try {
+            sendMessage(AdbMessage(AdbMessage.A_OPEN, localId, 0, payload))
+            stream.awaitOpen()
+            // Short commands can finish before the waiting coroutine resumes.
+            return stream
+        } catch (e: Exception) {
+            stream.close()
+            throw e
         }
-
-        if (stream.isClosed) {
-            streams.remove(localId)
-            throw AdbProtocolException("Stream rejected by remote")
-        }
-        if (stream.remoteId == 0) {
-            streams.remove(localId)
-            throw AdbProtocolException("Timeout opening stream to $destination")
-        }
-
-        return stream
     }
 
     suspend fun shellCommand(command: String, timeoutMs: Long = 15_000): String {
@@ -198,7 +190,7 @@ class AdbConnection private constructor(
                 val stream = streams[message.arg1]
                 if (stream != null) {
                     if (stream.remoteId == 0) {
-                        stream.remoteId = message.arg0
+                        stream.handleOpen(message.arg0)
                     } else {
                         stream.handleOkay()
                     }
@@ -240,25 +232,21 @@ class AdbConnection private constructor(
 
     companion object {
         private const val LOCAL_MAX_DATA = 256 * 1024
-        private const val AUTH_PROMPT_TIMEOUT_MS = 60_000
+        private const val AUTH_PROMPT_TIMEOUT_MS = 120_000
         private const val MAX_AUTH_ROUNDS = 20
 
-        suspend fun connectTcp(
-            host: String,
-            port: Int,
-            crypto: AdbCrypto,
-            timeoutMs: Int = 10000
-        ): AdbConnection {
-            val socket = withContext(Dispatchers.IO) {
-                Socket().apply {
-                    soTimeout = timeoutMs
-                    connect(InetSocketAddress(host, port), timeoutMs)
-                }
+        /** Caller connects on Dispatchers.IO and can close the pending socket on cancellation. */
+        fun tcp(host: String, port: Int, crypto: AdbCrypto, timeoutMs: Int = 10_000): AdbConnection {
+            val socket = Socket()
+            try {
+                socket.soTimeout = timeoutMs
+                socket.keepAlive = true
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                return AdbConnection(crypto, TcpTransport(socket))
+            } catch (e: Exception) {
+                socket.close()
+                throw e
             }
-            val transport = TcpTransport(socket)
-            val connection = AdbConnection(crypto, transport)
-            connection.connect()
-            return connection
         }
 
         fun connectUsb(
@@ -339,6 +327,7 @@ class UsbTransport(
     private val outEndpoint: UsbEndpoint
 ) : AdbTransport {
     private val timeout = 10000
+    private val writeLock = Any()
 
     @Volatile
     private var readTimeout = 10000
@@ -380,7 +369,7 @@ class UsbTransport(
         return AdbMessage(command, arg0, arg1, data)
     }
 
-    override fun write(message: AdbMessage) {
+    override fun write(message: AdbMessage) = synchronized(writeLock) {
         val header = java.nio.ByteBuffer.allocate(AdbMessage.HEADER_SIZE)
             .order(java.nio.ByteOrder.LITTLE_ENDIAN)
         header.putInt(message.command)

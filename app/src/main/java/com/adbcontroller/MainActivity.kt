@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val themeMode by viewModel.themeMode.collectAsState()
             val dynamicColor by viewModel.dynamicColor.collectAsState()
             val darkTheme = themeMode.isDark()
+            val accent by viewModel.accent.collectAsState()
 
             DisposableEffect(darkTheme) {
                 enableEdgeToEdge(
@@ -72,10 +73,23 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            AdbControllerTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
+            AdbControllerTheme(
+                darkTheme = darkTheme, dynamicColor = dynamicColor, accent = accent,
+                amoled = themeMode == com.adbcontroller.data.ThemeMode.AMOLED
+            ) {
                 AppNavigation(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setForeground(true)
+    }
+
+    override fun onStop() {
+        viewModel.setForeground(false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

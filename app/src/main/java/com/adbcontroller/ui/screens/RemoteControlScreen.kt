@@ -24,6 +24,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import android.os.SystemClock
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +72,7 @@ fun RemoteControlScreen(
 ) {
     val scope = rememberCoroutineScope()
     var frame by remember { mutableStateOf<Bitmap?>(null) }
-    var live by remember { mutableStateOf(true) }
+    var live by rememberSaveable { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var frameTimeMs by remember { mutableLongStateOf(0L) }
     var captureFailed by remember { mutableStateOf(false) }
@@ -75,28 +80,34 @@ fun RemoteControlScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(live, refreshTick) {
-        do {
-            val start = System.currentTimeMillis()
-            val bytes = viewModel.captureScreen()
-            val bitmap = bytes?.let {
-                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            }
-            if (bitmap != null) {
-                frame = bitmap
-                captureFailed = false
-            } else {
-                captureFailed = true
-            }
-            frameTimeMs = System.currentTimeMillis() - start
-            if (live) delay(if (captureFailed) 2000L else 150L)
-        } while (live && isActive)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, live, refreshTick) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            do {
+                val start = SystemClock.elapsedRealtime()
+                val bytes = viewModel.captureScreen()
+                val bitmap = bytes?.let {
+                    withContext(Dispatchers.Default) {
+                        BitmapFactory.decodeByteArray(it, 0, it.size)?.also { image -> image.prepareToDraw() }
+                    }
+                }
+                captureFailed = bitmap == null
+                if (bitmap != null) frame = bitmap
+                frameTimeMs = SystemClock.elapsedRealtime() - start
+                // One capture at a time. Include transport and decode time in the frame budget.
+                if (live) delay(if (captureFailed) 1500L else (100L - frameTimeMs).coerceAtLeast(1L))
+            } while (live && isActive)
+        }
     }
 
+    var refreshJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun refreshSoon() {
-        if (!live) scope.launch {
-            delay(600)
-            refreshTick++
+        if (!live) {
+            refreshJob?.cancel()
+            refreshJob = scope.launch {
+                delay(250)
+                if (!live) refreshTick++
+            }
         }
     }
 

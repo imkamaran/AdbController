@@ -1,5 +1,6 @@
 package com.adbcontroller.adb
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
@@ -7,12 +8,24 @@ import java.io.Closeable
 
 class AdbStream(
     val localId: Int,
-    var remoteId: Int = 0,
+    @Volatile var remoteId: Int = 0,
     private val connection: AdbConnection
 ) : Closeable {
 
     val incoming = Channel<ByteArray>(Channel.UNLIMITED)
     private val acks = Channel<Unit>(Channel.CONFLATED)
+    private val opened = CompletableDeferred<Boolean>()
+
+    internal fun handleOpen(id: Int) {
+        remoteId = id
+        opened.complete(true)
+    }
+
+    internal suspend fun awaitOpen() {
+        val accepted = kotlinx.coroutines.withTimeoutOrNull(10_000) { opened.await() }
+            ?: throw AdbProtocolException("Timeout opening ADB stream")
+        if (!accepted) throw AdbProtocolException("Stream rejected by remote")
+    }
 
     @Volatile
     var isClosed = false
@@ -72,6 +85,7 @@ class AdbStream(
 
     fun handleClose() {
         isClosed = true
+        opened.complete(false)
         incoming.close()
         acks.close()
     }

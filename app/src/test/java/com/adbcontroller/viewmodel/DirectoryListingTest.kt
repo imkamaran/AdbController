@@ -8,6 +8,30 @@ import org.junit.Test
 
 class DirectoryListingTest {
 
+    private val entries = listOf(
+        FileEntry("Photos", "/Photos", true, 4096),
+        FileEntry("a.JPG", "/a.JPG", false, 25),
+        FileEntry("b.jpg", "/b.jpg", false, 25),
+        FileEntry("notes.txt", "/notes.txt", false, 100)
+    )
+
+    @Test
+    fun searchMatchesNamesIgnoringCaseAndOuterWhitespace() {
+        fun search(query: String) = DirectoryListing.visibleEntries(entries, query, DirectoryListing.Sort.NAME)
+        assertEquals(entries, search("  "))
+        assertEquals(entries.subList(1, 3), search(" .jpg "))
+        assertEquals(entries.take(1), search("photo"))
+        assertTrue(search("/").isEmpty())
+    }
+
+    @Test
+    fun sortingKeepsFoldersFirstAndBreaksSizeTiesByName() {
+        val largest = DirectoryListing.visibleEntries(entries, "", DirectoryListing.Sort.LARGEST)
+        assertEquals(listOf("Photos", "notes.txt", "a.JPG", "b.jpg"), largest.map { it.name })
+        val smallest = DirectoryListing.visibleEntries(entries, ".", DirectoryListing.Sort.SMALLEST)
+        assertEquals(entries.drop(1), smallest)
+    }
+
     @Test
     fun statListingKeepsSpacesInNames() {
         val output = """

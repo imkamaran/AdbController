@@ -2,7 +2,10 @@ package com.adbcontroller.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.remember
+import androidx.core.graphics.ColorUtils
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -87,16 +90,18 @@ private val DarkColors = darkColorScheme(
 fun ThemeMode.isDark(): Boolean = when (this) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
     ThemeMode.LIGHT -> false
-    ThemeMode.DARK -> true
+    ThemeMode.DARK, ThemeMode.AMOLED -> true
 }
 
 @Composable
 fun AdbControllerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    accent: Int? = null,
+    amoled: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
+    val base = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -105,9 +110,40 @@ fun AdbControllerTheme(
         else -> LightColors
     }
 
+    val colors = remember(base, accent, dynamicColor, darkTheme, amoled) {
+        val tinted = if (accent != null && !dynamicColor) base.withAccent(accent, darkTheme) else base
+        if (amoled) tinted.copy(
+            surface = Color.Black, background = Color.Black, surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xff101012), surfaceContainer = Color(0xff161618),
+            surfaceContainerHigh = Color(0xff202023), surfaceContainerHighest = Color(0xff29292d)
+        ) else tinted
+    }
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = colors,
         typography = Typography(),
         content = content
+    )
+}
+
+// Keep the chosen hue, adjusting the tone for contrast on both light and dark surfaces.
+private fun ColorScheme.withAccent(seed: Int, dark: Boolean): ColorScheme {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(seed, hsl)
+    fun tone(lightness: Float, saturation: Float = 1f) =
+        Color(ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1] * saturation, lightness)))
+    var lightness = if (dark) .72f else .42f
+    val backdrop = if (dark) 0xff222222.toInt() else 0xfff0f0f0.toInt()
+    while (ColorUtils.calculateContrast(ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1], lightness)), backdrop) < 4.5) {
+        lightness += if (dark) .02f else -.02f
+    }
+    val main = tone(lightness)
+    val ink = if (dark) Color.Black else Color.White
+    val surfaceTinted = tone(if (dark) .22f else .90f, .55f)
+    val text = tone(if (dark) .94f else .11f)
+    return copy(
+        primary = main, onPrimary = ink, primaryContainer = surfaceTinted, onPrimaryContainer = text,
+        secondary = main, onSecondary = ink, secondaryContainer = surfaceTinted, onSecondaryContainer = text,
+        tertiary = main, onTertiary = ink, tertiaryContainer = surfaceTinted, onTertiaryContainer = text,
+        surfaceTint = main
     )
 }

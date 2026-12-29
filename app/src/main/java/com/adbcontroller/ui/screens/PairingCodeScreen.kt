@@ -65,17 +65,26 @@ fun PairingCodeScreen(
         }
     }
 
-    // Pair even if notification permission is denied; the code can still be typed in the app
-    // when pairing another device, and Android may still show the notification on older versions.
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { beginSelfPairing() }
+    ) { granted ->
+        if (granted) beginSelfPairing()
+        else android.widget.Toast.makeText(context, "Allow notifications to pair this phone", android.widget.Toast.LENGTH_LONG).show()
+    }
 
     DisposableEffect(Unit) {
         viewModel.startServiceDiscovery()
         onDispose {
             viewModel.resetPairingState()
             viewModel.stopServiceDiscovery()
+        }
+    }
+
+    LaunchedEffect(pairingState) {
+        val success = pairingState as? PairingState.Success ?: return@LaunchedEffect
+        if (success.needsConnectPort && success.host.isNotEmpty()) {
+            if (success.host != ipAddress) connectPort = ""
+            ipAddress = success.host
         }
     }
 
@@ -141,7 +150,7 @@ fun PairingCodeScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(Icons.Default.PhoneAndroid, AccentColors.Teal, size = 40.dp)
+                        IconBadge(Icons.Default.PhoneAndroid, size = 40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("Pair this phone", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -204,7 +213,7 @@ fun PairingCodeScreen(
                                     )
                                 },
                                 supportingContent = { Text(service.name, style = MaterialTheme.typography.bodySmall) },
-                                leadingContent = { IconBadge(Icons.Default.PhonelinkSetup, AccentColors.Purple) },
+                                leadingContent = { IconBadge(Icons.Default.PhonelinkSetup) },
                                 trailingContent = {
                                     if (service.host == ipAddress && service.port.toString() == pairingPort) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = AccentColors.Green)
@@ -225,7 +234,7 @@ fun PairingCodeScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = ipAddress,
-                        onValueChange = { ipAddress = it.trim() },
+                        onValueChange = { ipAddress = it.trim(); connectPort = "" },
                         label = { Text("IP address") },
                         placeholder = { Text("192.168.1.100") },
                         singleLine = true,
@@ -273,8 +282,9 @@ fun PairingCodeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
-                        enabled = !busy && ipAddress.isNotBlank() && pairingPort.toIntOrNull() != null &&
-                            pairingCode.length == 6
+                        enabled = !busy && ipAddress.isNotBlank() && (pairingPort.toIntOrNull() ?: 0) in 1..65535 &&
+                            (connectPort.isEmpty() || (connectPort.toIntOrNull() ?: 0) in 1..65535) &&
+                            connectPort != pairingPort && pairingCode.length == 6
                     ) {
                         Icon(Icons.Default.Link, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -289,7 +299,7 @@ fun PairingCodeScreen(
                 onConnect = {
                     connectPort.toIntOrNull()?.let { viewModel.connectPaired(ipAddress, it) }
                 },
-                canConnect = connectPort.toIntOrNull() != null && ipAddress.isNotBlank()
+                canConnect = (connectPort.toIntOrNull() ?: 0) in 1..65535 && ipAddress.isNotBlank()
             )
 
             Spacer(Modifier.height(16.dp))
@@ -307,7 +317,7 @@ fun PairingStatusCard(
     val connectError = (connectionState as? ConnectionState.Error)?.message
     when {
         state is PairingState.Pairing || (state is PairingState.Success && connectionState is ConnectionState.Connecting) -> {
-            val text = (state as? PairingState.Pairing)?.step ?: "Connecting… approve the prompt on the device if one appears."
+            val text = (state as? PairingState.Pairing)?.step ?: (connectionState as? ConnectionState.Connecting)?.step.orEmpty()
             StatusCard(MaterialTheme.colorScheme.surfaceContainerHigh) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
                 Spacer(Modifier.width(12.dp))

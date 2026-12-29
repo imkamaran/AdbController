@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.adbcontroller.data.ConnectionType
 import com.adbcontroller.data.RecentDevice
-import com.adbcontroller.ui.components.AccentColors
 import com.adbcontroller.ui.components.ConfirmDialog
 import com.adbcontroller.ui.components.IconBadge
 import com.adbcontroller.ui.components.SectionHeader
@@ -53,27 +52,26 @@ fun ConnectionScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val connecting = connectionState as? ConnectionState.Connecting
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(connecting, connectionState is ConnectionState.Error) {
+        if (connecting != null || connectionState is ConnectionState.Error) listState.scrollToItem(0)
+    }
 
     LaunchedEffect(connectionState) {
         if (connectionState is ConnectionState.Connected) onConnected()
     }
 
     fun connect() {
-        if (ipAddress.isNotBlank()) viewModel.connectWireless(ipAddress, port.toIntOrNull() ?: 5555)
+        val number = port.toIntOrNull() ?: return
+        if (ipAddress.isNotBlank() && number in 1..65535) viewModel.connectWireless(ipAddress, number)
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("ADB Controller", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Control Android devices over ADB",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text("ADB Controller", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
                 },
                 navigationIcon = {
                     Box(Modifier.padding(start = 12.dp, end = 4.dp)) { AppLogo(size = 36.dp) }
@@ -91,12 +89,27 @@ fun ConnectionScreen(
         }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (connecting != null) {
+                item {
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(connecting.target, style = MaterialTheme.typography.titleSmall)
+                                Text(connecting.step, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = viewModel::disconnect) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
             if (connectionState is ConnectionState.Error) {
                 item {
                     Card(
@@ -142,6 +155,7 @@ fun ConnectionScreen(
                 items(recentDevices, key = { it.id }) { device ->
                     RecentDeviceCard(
                         device = device,
+                        latest = device.id == recentDevices.first().id,
                         isConnecting = connecting?.target == device.address && device.type == ConnectionType.WIFI,
                         enabled = connecting == null,
                         onConnect = { viewModel.connectRecent(device) },
@@ -168,7 +182,7 @@ fun ConnectionScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        CardTitle(Icons.Default.Wifi, AccentColors.Blue, "Wireless ADB", "Connect by IP address")
+                        CardTitle(Icons.Default.Wifi, "Wireless ADB", "Connect by IP address")
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -202,7 +216,7 @@ fun ConnectionScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp),
-                            enabled = ipAddress.isNotBlank() && connecting == null
+                            enabled = ipAddress.isNotBlank() && (port.toIntOrNull() ?: 0) in 1..65535 && connecting == null
                         ) {
                             if (connecting != null && connecting.target == "$ipAddress:${port.ifBlank { "5555" }}") {
                                 CircularProgressIndicator(
@@ -234,7 +248,7 @@ fun ConnectionScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CardTitle(
-                            Icons.Default.PhonelinkSetup, AccentColors.Purple,
+                            Icons.Default.PhonelinkSetup,
                             "Pair device", "Android 11+ wireless debugging"
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,7 +285,7 @@ fun ConnectionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CardTitle(
-                            Icons.Default.Usb, AccentColors.Teal,
+                            Icons.Default.Usb,
                             "USB OTG", "Plug in a device — it's detected automatically",
                             modifier = Modifier.weight(1f)
                         )
@@ -358,13 +372,12 @@ fun ConnectionScreen(
 @Composable
 private fun CardTitle(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: androidx.compose.ui.graphics.Color,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon = icon, tint = tint, size = 40.dp)
+        IconBadge(icon = icon, size = 40.dp)
         Spacer(Modifier.width(12.dp))
         Column {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -380,6 +393,7 @@ private fun CardTitle(
 @Composable
 private fun RecentDeviceCard(
     device: RecentDevice,
+    latest: Boolean,
     isConnecting: Boolean,
     enabled: Boolean,
     onConnect: () -> Unit,
@@ -395,7 +409,7 @@ private fun RecentDeviceCard(
         enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = if (latest) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
     ) {
@@ -405,14 +419,13 @@ private fun RecentDeviceCard(
         ) {
             IconBadge(
                 icon = if (isWifi) Icons.Default.PhoneAndroid else Icons.Default.Usb,
-                tint = if (isWifi) AccentColors.Blue else AccentColors.Teal,
                 size = 44.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     device.displayName,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

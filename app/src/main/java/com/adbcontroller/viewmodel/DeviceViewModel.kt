@@ -1,6 +1,11 @@
 package com.adbcontroller.viewmodel
 
 import android.app.Application
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import com.adbcontroller.ConnectionService
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
@@ -61,7 +66,9 @@ data class DeviceInfo(
 data class PackageInfo(
     val packageName: String,
     val isSystemApp: Boolean = false,
-    val isDisabled: Boolean = false
+    val isDisabled: Boolean = false,
+    val apkPath: String = "",
+    val label: String = packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
 )
 
 data class AppDetails(
@@ -161,7 +168,9 @@ data class AppPermission(val name: String, val granted: Boolean)
 
 sealed class ConnectionState {
     data object Disconnected : ConnectionState()
-    data class Connecting(val target: String) : ConnectionState()
+    data class Connecting(
+        val target: String, val step: String, val awaitingApproval: Boolean = false
+    ) : ConnectionState()
     data class Connected(val banner: String) : ConnectionState()
     data class Error(val message: String) : ConnectionState()
 }
@@ -169,7 +178,7 @@ sealed class ConnectionState {
 sealed class PairingState {
     data object Idle : PairingState()
     data class Pairing(val step: String) : PairingState()
-    data class Success(val message: String, val needsConnectPort: Boolean = false) : PairingState()
+    data class Success(val message: String, val needsConnectPort: Boolean = false, val host: String = "") : PairingState()
     data class Failed(val message: String) : PairingState()
 }
 
@@ -177,8 +186,89 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     private val prefs = AppPreferences(application)
     private val crypto = AdbCrypto.get(application)
-    private var connection: AdbConnection? = null
+    @Volatile private var connection: AdbConnection? = null
     private var currentDeviceId: String? = null
+    private var connectJob: Job? = null
+    private var pending = java.util.concurrent.atomic.AtomicReference<AdbConnection?>()
+    private var foreground = false
+    private var serviceStatus: String? = null
+    private var retrying = false
+
+    private val _accent = MutableStateFlow(prefs.accent)
+    val accent = _accent.asStateFlow()
+    private val _pinned = MutableStateFlow(prefs.pinned)
+    val pinned = _pinned.asStateFlow()
+    private val _autoReconnect = MutableStateFlow(prefs.autoReconnect)
+    val autoReconnect = _autoReconnect.asStateFlow()
+    private val _background = MutableStateFlow(prefs.background)
+    val background = _background.asStateFlow()
+    private val _history = MutableStateFlow<List<String>>(emptyList())
+    val history = _history.asStateFlow()
+    private val _favorites = MutableStateFlow(prefs.favorites)
+    val favorites = _favorites.asStateFlow()
+
+    fun setAccent(value: Int?) {
+        setDynamicColor(false)
+        prefs.accent = value
+        _accent.value = value
+    }
+
+    fun togglePin(id: String) {
+        _pinned.value = pinned.value.toggled(id)
+        prefs.pinned = pinned.value
+    }
+
+    fun toggleFavorite(command: String) {
+        if (command.isBlank()) return
+        _favorites.value = favorites.value.toggled(command)
+        prefs.favorites = favorites.value
+    }
+
+    fun clearHistory() { _history.value = emptyList() }
+
+    fun setAutoReconnect(enabled: Boolean) {
+        _autoReconnect.value = enabled
+        prefs.autoReconnect = enabled
+        if (!enabled && retrying) disconnect()
+    }
+
+    fun setBackground(enabled: Boolean) {
+        _background.value = enabled
+        prefs.background = enabled
+        updateService()
+    }
+
+    fun setForeground(visible: Boolean) {
+        foreground = visible
+        updateService()
+    }
+
+    private fun updateService() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, ConnectionService::class.java)
+        val state = _connectionState.value
+        val status = when {
+            !background.value -> null
+            state is ConnectionState.Connected -> "Connected to ${_connectedAddress.value}"
+            retrying && state is ConnectionState.Connecting -> "Reconnecting to ${state.target}"
+            else -> null
+        }
+        if (status == serviceStatus) return
+        if (status == null) {
+            app.stopService(intent)
+        } else {
+            if (!foreground && serviceStatus == null) return
+            try {
+                intent.putExtra(ConnectionService.STATUS, status)
+                if (serviceStatus == null) ContextCompat.startForegroundService(app, intent)
+                else app.startService(intent)
+            } catch (_: RuntimeException) {
+                notify("Open ADB Controller to keep the session active")
+                return
+            }
+        }
+        serviceStatus = status
+    }
 
     val keyFingerprint: String = crypto.fingerprint()
 
@@ -190,6 +280,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _deviceInfo = MutableStateFlow(DeviceInfo())
     val deviceInfo: StateFlow<DeviceInfo> = _deviceInfo.asStateFlow()
+
+    private var packageIcons = PackageIcons(application)
+
+    suspend fun loadPackageIcon(pkg: PackageInfo): android.graphics.Bitmap? {
+        val conn = connection ?: return null
+        return packageIcons.load(conn, pkg)
+    }
 
     private val _packages = MutableStateFlow<List<PackageInfo>>(emptyList())
     val packages: StateFlow<List<PackageInfo>> = _packages.asStateFlow()
@@ -224,6 +321,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var pairingJob: Job? = null
 
     init {
+        viewModelScope.launch { ConnectionService.disconnects.collect { disconnect() } }
         PairingController.init(application)
         wireless = PairingController.wireless
         discovery = PairingController.discovery
@@ -243,7 +341,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                                 _pairingState.value = PairingState.Success(
                                     "Paired. Enter the port shown under \"IP address & Port\" on the Wireless " +
                                         "debugging screen, then tap Connect.",
-                                    needsConnectPort = true
+                                    needsConnectPort = true, host = event.host
                                 )
                             } else {
                                 connectPairedDevice(event.host, port)
@@ -314,72 +412,123 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun connectWireless(host: String, port: Int) {
         val target = host.trim()
-        if (target.isBlank() || _connectionState.value is ConnectionState.Connecting) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _connectionState.value = ConnectionState.Connecting("$target:$port")
-            try {
-                val conn = AdbConnection.connectTcp(target, port, crypto)
-                attach(conn, RecentDevice.wifiId(target, port), "$target:$port")
-                fetchDeviceInfo()
-                recordRecentDevice(ConnectionType.WIFI, target, port)
-            } catch (e: Exception) {
-                _connectionState.value = ConnectionState.Error(friendlyError(e, "$target:$port"))
-            }
-        }
+        if (target.isEmpty() || port !in 1..65535) return
+        beginConnection(target, port)
     }
 
     fun connectRecent(device: RecentDevice) {
-        if (device.type == ConnectionType.WIFI) {
-            connectWireless(device.host, device.port)
-        } else {
-            notify("Plug in ${device.displayName} with a USB OTG cable to reconnect")
-        }
+        if (device.type == ConnectionType.WIFI) connectWireless(device.host, device.port)
+        else notify("Plug in ${device.displayName} with a USB OTG cable to reconnect")
     }
 
-    fun connectUsb(device: UsbDevice) {
-        if (_connectionState.value is ConnectionState.Connecting) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _connectionState.value = ConnectionState.Connecting("USB: ${device.productName ?: device.deviceName}")
-            try {
-                val usbManager = getApplication<Application>()
-                    .getSystemService(android.content.Context.USB_SERVICE) as UsbManager
-                val conn = AdbConnection.connectUsb(usbManager, device, crypto)
-                conn.connect()
-                attach(conn, "usb:pending", "USB")
-                fetchDeviceInfo()
-                val serial = _deviceInfo.value.serialNumber.ifBlank { device.deviceName }
-                currentDeviceId = RecentDevice.usbId(serial)
-                recordRecentDevice(ConnectionType.USB, serial = serial)
-            } catch (e: Exception) {
-                _connectionState.value = ConnectionState.Error(e.message ?: "USB connection failed")
-            }
-        }
-    }
+    fun connectUsb(device: UsbDevice) = beginConnection("USB", 0, usb = device)
 
-    private fun attach(conn: AdbConnection, deviceId: String, address: String) {
-        connection?.let { old ->
-            connection = null
-            old.disconnect()
-        }
-        connection = conn
-        currentDeviceId = deviceId
-        _connectedAddress.value = address
-        conn.onClosed = {
-            if (connection === conn) {
-                connection = null
-                resetSessionState()
-                _connectionState.value = ConnectionState.Error("Connection to $address was lost")
+    // All session ownership changes run on Main. Each attempt owns its own cancellable socket.
+    private fun beginConnection(
+        host: String, port: Int, usb: UsbDevice? = null,
+        reconnect: Boolean = false, afterPairing: Boolean = false
+    ) {
+        if (_connectionState.value is ConnectionState.Connecting || connection != null) return
+        val address = if (usb == null) "$host:$port" else "USB"
+        val slot = java.util.concurrent.atomic.AtomicReference<AdbConnection?>()
+        pending = slot
+        retrying = reconnect
+        val waits = connectionDelays(reconnect, afterPairing)
+        connectJob = viewModelScope.launch {
+            for ((index, wait) in waits.withIndex()) {
+                val step = when {
+                    reconnect -> "Reconnecting · attempt ${index + 1} of ${waits.size}"
+                    afterPairing -> "Waiting for ADB to restart…"
+                    else -> "Opening connection…"
+                }
+                _connectionState.value = ConnectionState.Connecting(address, step)
+                updateService()
+                delay(wait)
+                try {
+                    val conn = withContext(Dispatchers.IO) {
+                        val candidate = if (usb == null) {
+                            AdbConnection.tcp(host, port, crypto, if (wait > 0) 5000 else 10000)
+                        } else {
+                            val manager = getApplication<Application>().getSystemService(UsbManager::class.java)
+                            AdbConnection.connectUsb(manager, usb, crypto)
+                        }
+                        slot.set(candidate)
+                        try {
+                            ensureActive()
+                            candidate.connect {
+                                viewModelScope.launch {
+                                    if (pending === slot && slot.get() === candidate) {
+                                        _connectionState.value = ConnectionState.Connecting(
+                                            address, "Allow USB debugging on the target device. Waiting up to 2 minutes…", awaitingApproval = true
+                                        )
+                                    }
+                                }
+                            }
+                            candidate
+                        } catch (e: Exception) {
+                            candidate.disconnect()
+                            throw e
+                        }
+                    }
+                    check(conn.isConnected) { "ADB connection closed" }
+                    slot.set(null)
+                    retrying = false
+                    connection = conn
+                    currentDeviceId = if (usb == null) RecentDevice.wifiId(host, port) else "usb:pending"
+                    _connectedAddress.value = address
+                    conn.onClosed = {
+                        viewModelScope.launch {
+                            if (connection === conn) {
+                                connection = null
+                                resetSessionState()
+                                _connectionState.value = ConnectionState.Error("Connection to $address was lost")
+                                if (usb == null && autoReconnect.value) beginConnection(host, port, reconnect = true)
+                                else updateService()
+                            }
+                        }
+                    }
+                    if (!conn.isConnected) {
+                        conn.onClosed?.invoke()
+                        return@launch
+                    }
+                    _connectionState.value = ConnectionState.Connected(conn.deviceBanner)
+                    updateService()
+                    withContext(Dispatchers.IO) { fetchDeviceInfo() }
+                    if (connection !== conn) return@launch
+                    if (usb == null) recordRecentDevice(ConnectionType.WIFI, host, port)
+                    else {
+                        val serial = _deviceInfo.value.serialNumber.ifBlank { usb.deviceName }
+                        currentDeviceId = RecentDevice.usbId(serial)
+                        recordRecentDevice(ConnectionType.USB, serial = serial)
+                    }
+                    return@launch
+                } catch (e: Exception) {
+                    slot.getAndSet(null)?.disconnect()
+                    ensureActive()
+                    if (connection != null) return@launch
+                    val authorizing = (_connectionState.value as? ConnectionState.Connecting)?.awaitingApproval == true
+                    if (index == waits.lastIndex || !shouldRetry(e, authorizing)) {
+                        retrying = false
+                        _connectionState.value = ConnectionState.Error(friendlyError(e, address))
+                        updateService()
+                        return@launch
+                    }
+                }
             }
         }
-        _connectionState.value = ConnectionState.Connected(conn.deviceBanner)
     }
 
     fun disconnect() {
+        retrying = false
+        connectJob?.cancel()
+        connectJob = null
+        pending.getAndSet(null)?.disconnect()
         val conn = connection
         connection = null
         conn?.disconnect()
         resetSessionState()
         _connectionState.value = ConnectionState.Disconnected
+        updateService()
     }
 
     fun clearConnectionError() {
@@ -390,9 +539,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun resetSessionState() {
         logcatJob?.cancel()
+        listingJob?.cancel()
+        _currentPath.value = "/sdcard"
+        _isLoading.value = false
+        _fileError.value = null
+        _history.value = emptyList()
         currentDeviceId = null
         _connectedAddress.value = ""
         _deviceInfo.value = DeviceInfo()
+        packageIcons = PackageIcons(getApplication<Application>())
         _packages.value = emptyList()
         _files.value = emptyList()
         _logEntries.value = emptyList()
@@ -500,7 +655,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             "df /data",
             "getprop ro.product.cpu.abi",
             "uname -r",
-            "cat /proc/uptime"
+            "cat /proc/uptime",
+            "dumpsys battery"
         )
         try {
             val output = conn.shellCommand(commands.joinToString("; echo '$SEP'; "), 20_000)
@@ -515,7 +671,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val storageTotalKb = dfParts.getOrNull(1)?.toLongOrNull()
             val storageAvailKb = dfParts.getOrNull(3)?.toLongOrNull()
 
-            val tempTenths = part(8).toIntOrNull()
+            if (connection !== conn) return
+            val battery = parseBattery(part(16), part(6), part(7), part(8))
+            val tempTenths = battery.tenths
             val uptimeSec = part(15).substringBefore(" ").toDoubleOrNull()?.toLong()
 
             _deviceInfo.value = DeviceInfo(
@@ -525,8 +683,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 sdkVersion = part(3),
                 serialNumber = part(4),
                 buildId = part(5),
-                batteryLevel = part(6),
-                batteryStatus = part(7),
+                batteryLevel = battery.percent?.toString().orEmpty(),
+                batteryStatus = battery.status,
                 batteryTemp = tempTenths?.let { "%.1f °C".format(it / 10.0) } ?: "",
                 screenResolution = part(9).lines().firstOrNull { it.contains("Physical size") }
                     ?.substringAfter(": ")?.trim().orEmpty(),
@@ -560,16 +718,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     // region Shell
 
     fun executeShellCommand(command: String) {
+        val conn = connection ?: return
+        if (command.isBlank()) return
+        _history.value = recentCommands(history.value, command)
         val asRoot = _rootShell.value
         viewModelScope.launch(Dispatchers.IO) {
-            val conn = connection ?: return@launch
             val prompt = if (asRoot) "#" else "$"
             try {
                 val result = if (asRoot) conn.shellCommand(suCommand(command), 30_000)
                 else conn.shellCommand(command)
-                _shellOutput.value += "$prompt $command\n$result\n"
+                if (connection === conn) _shellOutput.value += "$prompt $command\n$result\n"
             } catch (e: Exception) {
-                _shellOutput.value += "$prompt $command\nError: ${e.message}\n"
+                if (connection === conn) _shellOutput.value += "$prompt $command\nError: ${e.message}\n"
             }
         }
     }
@@ -642,18 +802,27 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val conn = connection ?: return@launch
             _isLoading.value = true
             try {
-                val thirdParty = conn.shellCommand("pm list packages -3")
-                val system = if (showSystem) conn.shellCommand("pm list packages -s") else ""
+                val thirdParty = conn.shellCommand("pm list packages -3 -f")
+                val system = if (showSystem) conn.shellCommand("pm list packages -s -f") else ""
                 val disabled = conn.shellCommand("pm list packages -d").lines()
                     .map { it.removePrefix("package:").trim() }.toSet()
 
-                fun parse(raw: String, isSystem: Boolean) = raw.lines()
+                val pm = getApplication<Application>().packageManager
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val launchers = pm.queryIntentActivities(launcher, 0).associateBy { it.activityInfo.packageName }
+                fun parse(raw: String, isSystem: Boolean) = raw.lineSequence()
+                    .filter { it.startsWith("package:") }
                     .map { it.removePrefix("package:").trim() }
-                    .filter { it.isNotBlank() }
-                    .map { PackageInfo(it, isSystem, it in disabled) }
+                    .map { line ->
+                        val name = line.substringAfterLast('=')
+                        val label = runCatching { launchers[name]?.loadLabel(pm)?.toString() }.getOrNull()
+                        PackageInfo(name, isSystem, name in disabled, line.substringBeforeLast('=', ""),
+                            label?.takeIf { it.isNotBlank() } ?: name.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+                    }.toList()
 
-                _packages.value = (parse(thirdParty, false) + parse(system, true))
-                    .sortedBy { it.packageName }
+                if (connection === conn) _packages.value = (parse(thirdParty, false) + parse(system, true))
+                    .distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
             } catch (e: Exception) {
                 notify("Failed to load apps: ${e.message}")
             }
@@ -778,22 +947,93 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     // region Files
 
+    private var listingJob: Job? = null
+
     fun listFiles(path: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val conn = connection ?: return@launch
-            _isLoading.value = true
-            _currentPath.value = path
-            _fileError.value = null
+        val conn = connection ?: return
+        val command = fsCommand(DirectoryListing.command(path))
+        listingJob?.cancel()
+        if (_currentPath.value != path) _files.value = emptyList()
+        _currentPath.value = path
+        _fileError.value = null
+        _isLoading.value = true
+        listingJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val output = conn.shellCommand(fsCommand(DirectoryListing.command(path)))
-                val listing = DirectoryListing.parse(output, path)
-                _files.value = listing.entries
-                _fileError.value = listing.error
+                val listing = DirectoryListing.parse(conn.shellCommand(command), path)
+                withContext(Dispatchers.Main) {
+                    if (connection === conn) {
+                        _files.value = listing.entries
+                        _fileError.value = listing.error
+                    }
+                }
             } catch (e: Exception) {
+                ensureActive()
                 _files.value = emptyList()
                 _fileError.value = e.message ?: "Failed to list directory"
+            } finally {
+                if (isActive) _isLoading.value = false
             }
-            _isLoading.value = false
+        }
+    }
+
+    fun deleteSelection(entries: List<FileEntry>) {
+        val conn = connection ?: return
+        val folder = _currentPath.value
+        val root = _rootFileMode.value
+        if (entries.isEmpty() || _transfer.value != null || !validSelection(folder, entries)) return
+        _transfer.value = TransferProgress("Deleting selection", 0f)
+        viewModelScope.launch(Dispatchers.IO) {
+            var deleted = 0
+            try {
+                for ((i, entry) in entries.withIndex()) {
+                    if (connection !== conn) return@launch
+                    _transfer.value = TransferProgress("Deleting ${i + 1} of ${entries.size}", i.toFloat() / entries.size)
+                    val cmd = "rm -rf ${shellQuote(entry.path)} && echo ADBC_REMOVED"
+                    val out = conn.shellCommand(if (root) suCommand(cmd) else cmd, 60_000)
+                    if (out.trim() == "ADBC_REMOVED") deleted++
+                }
+                notify("Deleted $deleted of ${entries.size} items")
+            } catch (e: Exception) {
+                notify("Deleted $deleted items before an error: ${e.message}")
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (connection === conn) {
+                        _transfer.value = null
+                        if (_currentPath.value == folder) listFiles(folder)
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadArchive(entries: List<FileEntry>, destination: Uri) {
+        val conn = connection ?: return
+        if (entries.isEmpty() || _transfer.value != null || !validSelection(_currentPath.value, entries) ||
+            entries.any { it.isDirectory || it.isLink || '\\' in it.name }) return
+        _transfer.value = TransferProgress("Preparing ZIP", 0f)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val stream = getApplication<Application>().contentResolver.openOutputStream(destination)
+                    ?: error("Cannot write archive")
+                java.util.zip.ZipOutputStream(stream.buffered()).use { zip ->
+                    zip.setLevel(1)
+                    AdbSync.use(conn) { sync ->
+                        for ((i, entry) in entries.withIndex()) {
+                            ensureActive()
+                            check(connection === conn) { "Disconnected" }
+                            _transfer.value = TransferProgress("Saving ${i + 1} of ${entries.size}", i.toFloat() / entries.size)
+                            zip.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                            sync.pull(entry.path, zip)
+                            zip.closeEntry()
+                        }
+                    }
+                }
+                notify("Saved ${entries.size} files to ZIP")
+            } catch (e: Exception) {
+                notify("ZIP incomplete: ${e.message}")
+            } finally {
+                if (connection === conn) _transfer.value = null
+            }
         }
     }
 
@@ -1005,6 +1245,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun reboot(mode: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
             val conn = connection ?: return@launch
+            conn.onClosed = null // An intentional shutdown must not trigger auto-reconnect.
             val cmd = when (mode) {
                 "" -> "reboot"
                 "poweroff" -> "reboot -p"
@@ -1014,7 +1255,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 conn.shellCommand(cmd, 3_000)
             } catch (_: Exception) {
             }
-            disconnect()
+            withContext(Dispatchers.Main) { if (connection === conn) disconnect() }
             notify(if (mode == "poweroff") "Device is powering off" else "Device is rebooting")
         }
     }
@@ -1617,16 +1858,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         try {
             wireless.pair(host, pairingPort, code)
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             _pairingState.value = PairingState.Failed(pairingError(e, host, pairingPort))
             return
         }
 
+        currentCoroutineContext().ensureActive()
         val port = connectPort ?: findConnectPort(host)
         if (port == null) {
             _pairingState.value = PairingState.Success(
                 "Paired with $host. Enter the port shown under \"IP address & Port\" on the device's " +
                     "Wireless debugging screen, then tap Connect.",
-                needsConnectPort = true
+                needsConnectPort = true, host = host
             )
             return
         }
@@ -1634,33 +1877,36 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun connectPairedDevice(host: String, connectPort: Int) {
+        if (host.isBlank() || connectPort !in 1..65535) return
         _pairingState.value = PairingState.Pairing("Connecting to $host:$connectPort…")
         try {
             wireless.enableTcpMode(host, connectPort, LEGACY_TCP_PORT)
         } catch (e: Exception) {
-            _pairingState.value = PairingState.Failed(
-                "Couldn't connect to $host:$connectPort. Use the port shown under \"IP address & Port\" " +
-                    "(not the pairing port). ${e.message.orEmpty()}".trim()
+            currentCoroutineContext().ensureActive()
+            _pairingState.value = PairingState.Success(
+                "Paired. Check the current connect port under IP address & Port, then try again. ${e.message.orEmpty()}",
+                needsConnectPort = true, host = host
             )
             return
         }
-        _pairingState.value = PairingState.Pairing("Opening the connection…")
-        // adbd restarts in TCP mode; give it a moment to start listening.
-        delay(2500)
-        _pairingState.value = PairingState.Success("Paired. Connecting to $host:$LEGACY_TCP_PORT…")
-        connectWireless(host, LEGACY_TCP_PORT)
+        // Keep a self-paired device reachable even when DHCP changes its Wi-Fi address.
+        val target = if (host in PairingController.localAddresses()) "127.0.0.1" else host
+        withContext(Dispatchers.Main) {
+            _pairingState.value = PairingState.Success("Paired. Connecting to $target:$LEGACY_TCP_PORT…", host = target)
+            beginConnection(target, LEGACY_TCP_PORT, afterPairing = true)
+        }
     }
 
-    private suspend fun findConnectPort(host: String): Int? = withTimeoutOrNull(5_000) {
-        discovery.services
-            .map { list ->
-                val connect = list.filter { it.type == AdbService.Type.CONNECT }
-                connect.firstOrNull { it.host == host }
-                    ?: connect.singleOrNull()?.takeIf { host == "127.0.0.1" || host == "localhost" }
-            }
-            .filterNotNull()
-            .first()
-            .port
+    private suspend fun findConnectPort(host: String): Int? {
+        _pairingState.value = PairingState.Pairing("Paired. Looking for the connection port…")
+        val local = PairingController.localAddresses()
+        return withTimeoutOrNull(12_000) {
+            discovery.services.map { services ->
+                val candidates = services.filter { it.type == AdbService.Type.CONNECT }
+                candidates.firstOrNull { it.host == host }
+                    ?: candidates.firstOrNull { host in local && it.host in local }
+            }.filterNotNull().first().port
+        }
     }
 
     private fun pairingError(e: Exception, host: String, port: Int): String {
@@ -1704,9 +1950,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         discovery.stop()
-        val conn = connection
-        connection = null
-        conn?.disconnect()
+        disconnect()
     }
 
     companion object {

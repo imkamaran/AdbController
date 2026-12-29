@@ -15,6 +15,22 @@ import java.util.Locale
  */
 object DirectoryListing {
 
+    enum class Sort { NAME, LARGEST, SMALLEST }
+
+    /** Start from the folder-first, alphabetical listing returned by parse. */
+    fun visibleEntries(entries: List<FileEntry>, query: String, sort: Sort): List<FileEntry> {
+        val term = query.trim()
+        val matches = if (term.isEmpty()) entries else entries.filter {
+            it.name.contains(term, ignoreCase = true)
+        }
+        if (sort == Sort.NAME) return matches
+
+        // Stable sorting keeps folders and files of equal size in name order.
+        val (folders, files) = matches.partition { it.isDirectory }
+        return folders + if (sort == Sort.LARGEST) files.sortedByDescending { it.size }
+            else files.sortedBy { it.size }
+    }
+
     data class Result(val entries: List<FileEntry>, val error: String?)
 
     private const val STAT_MARKER = "@@ADBC_STAT"

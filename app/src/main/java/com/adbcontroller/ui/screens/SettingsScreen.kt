@@ -1,7 +1,16 @@
 package com.adbcontroller.ui.screens
 
 import android.os.Build
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -19,7 +28,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.adbcontroller.data.ThemeMode
-import com.adbcontroller.ui.components.AccentColors
 import com.adbcontroller.ui.components.ConfirmDialog
 import com.adbcontroller.ui.components.IconBadge
 import com.adbcontroller.ui.components.SectionHeader
@@ -37,6 +45,18 @@ fun SettingsScreen(
     val recentDevices by viewModel.recentDevices.collectAsState()
     var showClearConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val accent by viewModel.accent.collectAsState()
+    val autoReconnect by viewModel.autoReconnect.collectAsState()
+    val background by viewModel.background.collectAsState()
+    var pickColor by rememberSaveable { mutableStateOf(false) }
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.setBackground(it)
+        if (!it) android.widget.Toast.makeText(context, "Allow notifications to show the active connection", android.widget.Toast.LENGTH_LONG).show()
+    }
+    if (pickColor) AccentPicker(accent, onDismiss = { pickColor = false }) {
+        viewModel.setAccent(it)
+        pickColor = false
+    }
     val versionName = remember {
         runCatching {
             @Suppress("DEPRECATION")
@@ -81,13 +101,26 @@ fun SettingsScreen(
                     viewModel.setThemeMode(ThemeMode.DARK)
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                ThemeOption(Icons.Default.Contrast, "AMOLED black", themeMode == ThemeMode.AMOLED) {
+                    viewModel.setThemeMode(ThemeMode.AMOLED)
+                }
+                ListItem(
+                    modifier = Modifier.clickable { pickColor = true },
+                    headlineContent = { Text("Accent color") },
+                    supportingContent = {
+                        Text(if (dynamicColor) "From wallpaper" else accent?.let { "#%06X".format(it and 0xffffff) } ?: "Default blue")
+                    },
+                    leadingContent = { Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) },
+                    trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                )
                 val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 ListItem(
                     headlineContent = { Text("Dynamic color") },
                     supportingContent = {
                         Text(if (dynamicSupported) "Use colors from your wallpaper" else "Requires Android 12 or newer")
                     },
-                    leadingContent = { IconBadge(Icons.Default.Palette, AccentColors.Pink, size = 36.dp) },
+                    leadingContent = { IconBadge(Icons.Default.Palette, size = 36.dp) },
                     trailingContent = {
                         Switch(
                             checked = dynamicColor && dynamicSupported,
@@ -102,11 +135,29 @@ fun SettingsScreen(
             SectionHeader("Connections")
             SettingsGroup {
                 ListItem(
+                    headlineContent = { Text("Auto-reconnect") },
+                    supportingContent = { Text("Retry a dropped Wi-Fi session up to three times") },
+                    trailingContent = { Switch(autoReconnect, viewModel::setAutoReconnect) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                )
+                ListItem(
+                    headlineContent = { Text("Stay connected in background") },
+                    supportingContent = { Text("Show a notification while connected. Closing the task ends the session.") },
+                    trailingContent = {
+                        Switch(background, { enable ->
+                            if (enable && Build.VERSION.SDK_INT >= 33) {
+                                requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else viewModel.setBackground(enable)
+                        })
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                )
+                ListItem(
                     headlineContent = { Text("Recent devices") },
                     supportingContent = {
                         Text(if (recentDevices.isEmpty()) "No saved devices" else "${recentDevices.size} saved")
                     },
-                    leadingContent = { IconBadge(Icons.Default.History, AccentColors.Blue, size = 36.dp) },
+                    leadingContent = { IconBadge(Icons.Default.History, size = 36.dp) },
                     trailingContent = {
                         TextButton(
                             onClick = { showClearConfirm = true },
@@ -128,7 +179,7 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     },
-                    leadingContent = { IconBadge(Icons.Default.Key, AccentColors.Amber, size = 36.dp) },
+                    leadingContent = { IconBadge(Icons.Default.Key, size = 36.dp) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 )
                 Text(
@@ -165,6 +216,46 @@ fun SettingsScreen(
             onDismiss = { showClearConfirm = false }
         )
     }
+}
+
+@Composable
+private fun AccentPicker(initial: Int?, onDismiss: () -> Unit, onSelect: (Int?) -> Unit) {
+    var hex by rememberSaveable { mutableStateOf("%06X".format((initial ?: 0x1b5fd9) and 0xffffff)) }
+    val valid = hex.length == 6
+    val swatches = listOf("1B5FD9", "087F75", "6B52B9", "B14470", "BA571B")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Accent color") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    swatches.forEach { value ->
+                        val color = Color(0xff000000.toInt() or value.toInt(16))
+                        IconButton(onClick = { hex = value }, modifier = Modifier.weight(1f).semantics { contentDescription = "Accent #$value" }) {
+                            Box(Modifier.size(34.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+                                if (hex == value) Icon(Icons.Default.Check, "Selected", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = hex,
+                    onValueChange = { hex = it.removePrefix("#").uppercase().filter { c -> c in "0123456789ABCDEF" }.take(6) },
+                    label = { Text("Hex color") }, prefix = { Text("#") }, singleLine = true,
+                    trailingIcon = {
+                        if (valid) Box(Modifier.size(24.dp).background(Color(0xff000000.toInt() or hex.toInt(16)), CircleShape))
+                    }
+                )
+                Text("The shade adapts for contrast. Selecting a color turns off wallpaper colors.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { onSelect(null) }) { Text("Restore default blue") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onSelect(0xff000000.toInt() or hex.toInt(16)) }) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

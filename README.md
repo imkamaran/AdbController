@@ -4,37 +4,42 @@
 ![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF)
 
-Control and manage other Android devices **from your Android phone** — over Wi-Fi or a USB OTG cable, no computer needed. ADB Controller speaks the ADB protocol natively, so every action is a button instead of a shell command.
+Control another Android device **from your phone** over Wi-Fi or USB OTG. Mirror its screen, manage apps and files, or run ADB commands without a computer.
+
+**[Download the latest APK](https://github.com/imkamaran/AdbController/releases/latest)** · [Connection guide](#using-it) · [All releases](https://github.com/imkamaran/AdbController/releases)
 
 ## Screenshots
 
-Captured while connected to a device at `127.0.0.1:5555` (an emulator controlling its own ADB daemon).
+ADB Controller v1.2.0 in dark mode on Android 14. The emulator connects to its own ADB service at `127.0.0.1:5555`, so the Remote Control preview shows the same screen inside itself.
 
-| Home | Dashboard | Dashboard tools |
+| Connect | Pinned tools | Dashboard tools |
 |:---:|:---:|:---:|
-| <img src="screenshots/home.png" width="240" alt="Home screen with recent devices" /> | <img src="screenshots/dashboard.png" width="240" alt="Dashboard connected to 127.0.0.1:5555" /> | <img src="screenshots/dashboard-tools.png" width="240" alt="Dashboard diagnostics, root and power sections" /> |
+| <img src="screenshots/home.png" width="240" alt="Recent device, wireless ADB, pairing and USB OTG options" /> | <img src="screenshots/dashboard.png" width="240" alt="Battery, memory and storage with Shell and Files pinned" /> | <img src="screenshots/dashboard-tools.png" width="240" alt="App management, diagnostics, root and power controls" /> |
 | **Remote control** | **Quick settings** | **Apps** |
-| <img src="screenshots/remote-control.png" width="240" alt="Live remote control mirroring the device screen" /> | <img src="screenshots/quick-settings.png" width="240" alt="Quick settings toggles" /> | <img src="screenshots/apps.png" width="240" alt="App manager filtered to system apps" /> |
+| <img src="screenshots/remote-control.png" width="240" alt="Live screen mirror with navigation keys and text input" /> | <img src="screenshots/quick-settings.png" width="240" alt="Connectivity, developer options and brightness controls" /> | <img src="screenshots/apps.png" width="240" alt="Package search showing system apps and launcher icons" /> |
 | **Files** | **Settings** | **About** |
-| <img src="screenshots/files.png" width="240" alt="File manager" /> | <img src="screenshots/settings.png" width="240" alt="Settings with theme options" /> | <img src="screenshots/about.png" width="240" alt="About screen" /> |
+| <img src="screenshots/files.png" width="240" alt="Folder shortcuts, search, sorting and file uploads" /> | <img src="screenshots/settings.png" width="240" alt="Themes, accent colors and connection preferences" /> | <img src="screenshots/about.png" width="240" alt="App version, project links, privacy and open source libraries" /> |
 
 ## Features
 
 **Connecting**
 - Wireless ADB by IP and port, with a list of recent devices (model, Android version, last connected; rename or remove)
+- Auto-reconnect retries a dropped Wi-Fi session up to three times. Disconnecting manually ends the session.
+- Enable **Stay connected in background** in Settings for a connection notification with a Disconnect action. Closing the task ends the session.
 - USB OTG — devices are detected automatically when plugged in
 - Android 11+ wireless-debugging pairing (**experimental**): pair with a 6-digit code (devices on your network are found automatically), pair by showing a QR code for the target to scan, or pair this phone with itself by entering the code in a notification, like Shizuku. Connecting after pairing isn't reliable yet; the dependable Wi-Fi route is to connect once by USB OTG and use **WiFi ADB**, or `adb tcpip 5555`
 
 **Control**
-- Live remote control — see the screen, tap, long-press and swipe; navigation, volume and power keys; type text; open URLs
-- Shell terminal with quick commands
+- Mirror the remote screen, tap, long-press, swipe, send key presses, type text and open URLs. Live capture pauses when you leave Remote Control.
+- Shell terminal with quick commands and the last 50 distinct commands in the session. Star commands to save them locally across sessions. Avoid starring commands that contain secrets.
 - Quick settings — Wi-Fi, Bluetooth, mobile data, airplane mode, dark theme, battery saver, stay awake, show taps, layout bounds, animations, brightness, font size, screen timeout, resolution and DPI
 - Screenshots, saved to your phone
 
 **Management**
-- Apps — search, launch, force stop, clear data, enable/disable, uninstall, view details, extract APK, manage runtime permissions
+- Search apps by name or package, filter system and disabled apps, and see launcher icons when available. Launch, force stop, clear data, enable, disable or uninstall apps, extract APKs and manage runtime permissions.
 - Install APKs from your phone with upload progress
-- File manager — browse, upload, download, rename, delete, install APKs on the device
+- File manager — browse, search the current folder, sort by name or file size, upload, download, rename, delete, install APKs on the device
+- Long-press a file to select multiple items, copy paths or delete after confirmation. Select regular files in standard mode to download a ZIP.
 
 **Diagnostics**
 - Device info (battery, RAM, storage, CPU, uptime), logcat with level filters, processes, network, battery, system properties, kernel log
@@ -48,7 +53,9 @@ Captured while connected to a device at `127.0.0.1:5555` (an emulator controllin
 - Soft reboot and SystemUI restart
 
 **App**
-- Light, dark and system themes, plus Material You dynamic color on Android 12+
+- Long-press dashboard tools to pin or unpin them, or use the pin button to edit the list.
+- Light, dark, AMOLED black and system themes with custom accent colors or Material You wallpaper colors on Android 12+
+- Open **About** to copy the version and build number, find project links or read the privacy and library details.
 - No accounts, analytics or cloud services
 
 ## Building

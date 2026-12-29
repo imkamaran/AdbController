@@ -3,6 +3,9 @@ package com.adbcontroller.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,7 +50,8 @@ fun PackageManagerScreen(
     LaunchedEffect(showSystemApps) { viewModel.loadPackages(showSystemApps) }
 
     val filtered = packages.filter {
-        (searchQuery.isBlank() || it.packageName.contains(searchQuery, ignoreCase = true)) &&
+        (searchQuery.isBlank() || it.label.contains(searchQuery, ignoreCase = true) ||
+            it.packageName.contains(searchQuery, ignoreCase = true)) &&
             (!onlyDisabled || it.isDisabled)
     }
 
@@ -88,7 +92,7 @@ fun PackageManagerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("Search packages") },
+                placeholder = { Text("Search apps or packages") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -145,7 +149,7 @@ fun PackageManagerScreen(
                             modifier = Modifier.clickable { selectedPackage = pkg },
                             headlineContent = {
                                 Text(
-                                    pkg.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() },
+                                    pkg.label,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -160,14 +164,7 @@ fun PackageManagerScreen(
                                 )
                             },
                             leadingContent = {
-                                IconBadge(
-                                    icon = if (pkg.isSystemApp) Icons.Default.Android else Icons.Default.Apps,
-                                    tint = when {
-                                        pkg.isDisabled -> AccentColors.Slate
-                                        pkg.isSystemApp -> AccentColors.Green
-                                        else -> AccentColors.Blue
-                                    }
-                                )
+                                AppIcon(viewModel, pkg, 40.dp)
                             },
                             trailingContent = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,6 +192,23 @@ fun PackageManagerScreen(
 @Composable
 private fun rememberSaveableBoolean(initial: Boolean) =
     androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initial) }
+
+@Composable
+private fun AppIcon(viewModel: DeviceViewModel, pkg: PackageInfo, size: Dp) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, pkg) {
+        value = viewModel.loadPackageIcon(pkg)
+    }
+    val icon = bitmap
+    if (icon != null) {
+        Image(icon.asImageBitmap(), null, Modifier.size(size), alpha = if (pkg.isDisabled) 0.48f else 1f)
+    } else {
+        IconBadge(
+            if (pkg.isSystemApp) Icons.Default.Android else Icons.Default.Apps,
+            if (pkg.isDisabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+            size = size
+        )
+    }
+}
 
 @Composable
 private fun Tag(text: String, color: Color) {
@@ -242,15 +256,11 @@ private fun AppActionsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(
-                    if (pkg.isSystemApp) Icons.Default.Android else Icons.Default.Apps,
-                    if (pkg.isSystemApp) AccentColors.Green else AccentColors.Blue,
-                    size = 48.dp
-                )
+                AppIcon(viewModel, pkg, 48.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        pkg.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() },
+                        pkg.label,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )

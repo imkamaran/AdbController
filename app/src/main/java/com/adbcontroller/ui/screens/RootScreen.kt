@@ -365,7 +365,7 @@ private fun ModuleCard(
 ) {
     val tint = when {
         module.pendingRemove -> AccentColors.Red
-        module.enabled -> AccentColors.Purple
+        module.enabled -> MaterialTheme.colorScheme.primary
         else -> AccentColors.Slate
     }
     Card(

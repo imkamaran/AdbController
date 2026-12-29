@@ -15,12 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.adbcontroller.ui.components.AccentColors
 import com.adbcontroller.ui.components.ConfirmDialog
 import com.adbcontroller.ui.components.IconBadge
 import com.adbcontroller.ui.components.SectionHeader
@@ -31,28 +29,27 @@ import com.adbcontroller.viewmodel.QuickToggle
 private data class ToggleSpec(
     val toggle: QuickToggle,
     val label: String,
-    val icon: ImageVector,
-    val tint: Color
+    val icon: ImageVector
 )
 
 private val connectivityToggles = listOf(
-    ToggleSpec(QuickToggle.WIFI, "Wi-Fi", Icons.Default.Wifi, AccentColors.Blue),
-    ToggleSpec(QuickToggle.BLUETOOTH, "Bluetooth", Icons.Default.Bluetooth, AccentColors.Indigo),
-    ToggleSpec(QuickToggle.MOBILE_DATA, "Mobile data", Icons.Default.SignalCellularAlt, AccentColors.Teal),
-    ToggleSpec(QuickToggle.AIRPLANE, "Airplane", Icons.Default.AirplanemodeActive, AccentColors.Orange)
+    ToggleSpec(QuickToggle.WIFI, "Wi-Fi", Icons.Default.Wifi),
+    ToggleSpec(QuickToggle.BLUETOOTH, "Bluetooth", Icons.Default.Bluetooth),
+    ToggleSpec(QuickToggle.MOBILE_DATA, "Mobile data", Icons.Default.SignalCellularAlt),
+    ToggleSpec(QuickToggle.AIRPLANE, "Airplane", Icons.Default.AirplanemodeActive)
 )
 
 private val systemToggles = listOf(
-    ToggleSpec(QuickToggle.DARK_MODE, "Dark theme", Icons.Default.DarkMode, AccentColors.Purple),
-    ToggleSpec(QuickToggle.BATTERY_SAVER, "Battery saver", Icons.Default.BatterySaver, AccentColors.Amber),
-    ToggleSpec(QuickToggle.STAY_AWAKE, "Stay awake", Icons.Default.Coffee, AccentColors.Lime)
+    ToggleSpec(QuickToggle.DARK_MODE, "Dark theme", Icons.Default.DarkMode),
+    ToggleSpec(QuickToggle.BATTERY_SAVER, "Battery saver", Icons.Default.BatterySaver),
+    ToggleSpec(QuickToggle.STAY_AWAKE, "Stay awake", Icons.Default.Coffee)
 )
 
 private val developerToggles = listOf(
-    ToggleSpec(QuickToggle.SHOW_TOUCHES, "Show taps", Icons.Default.TouchApp, AccentColors.Pink),
-    ToggleSpec(QuickToggle.POINTER_LOCATION, "Pointer location", Icons.Default.MyLocation, AccentColors.Cyan),
-    ToggleSpec(QuickToggle.LAYOUT_BOUNDS, "Layout bounds", Icons.Default.BorderOuter, AccentColors.Red),
-    ToggleSpec(QuickToggle.ANIMATIONS_OFF, "Animations off", Icons.Default.Animation, AccentColors.Slate)
+    ToggleSpec(QuickToggle.SHOW_TOUCHES, "Show taps", Icons.Default.TouchApp),
+    ToggleSpec(QuickToggle.POINTER_LOCATION, "Pointer location", Icons.Default.MyLocation),
+    ToggleSpec(QuickToggle.LAYOUT_BOUNDS, "Layout bounds", Icons.Default.BorderOuter),
+    ToggleSpec(QuickToggle.ANIMATIONS_OFF, "Animations off", Icons.Default.Animation)
 )
 
 private val timeoutOptions = listOf(
@@ -130,7 +127,7 @@ fun QuickSettingsScreen(
             item {
                 SettingsCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(Icons.Default.BrightnessMedium, AccentColors.Amber, size = 36.dp)
+                        IconBadge(Icons.Default.BrightnessMedium, size = 36.dp)
                         Spacer(Modifier.width(12.dp))
                         Text("Brightness", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Text("Auto", style = MaterialTheme.typography.bodySmall)
@@ -148,7 +145,7 @@ fun QuickSettingsScreen(
             }
             item {
                 SettingsCard {
-                    LabeledRow(Icons.Default.TextFields, AccentColors.Blue, "Font size", "${(state.fontScale * 100).toInt()}%")
+                    LabeledRow(Icons.Default.TextFields, "Font size", "${(state.fontScale * 100).toInt()}%")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(fontScaleOptions) { scale ->
                             FilterChip(
@@ -163,7 +160,7 @@ fun QuickSettingsScreen(
             item {
                 SettingsCard {
                     LabeledRow(
-                        Icons.Default.Timer, AccentColors.Teal, "Screen timeout",
+                        Icons.Default.Timer, "Screen timeout",
                         timeoutOptions.firstOrNull { it.first == state.screenTimeoutMs }?.second
                             ?: "${state.screenTimeoutMs / 1000}s"
                     )
@@ -181,7 +178,7 @@ fun QuickSettingsScreen(
             item {
                 SettingsCard {
                     LabeledRow(
-                        Icons.Default.AspectRatio, AccentColors.Purple, "Resolution",
+                        Icons.Default.AspectRatio, "Resolution",
                         state.overrideSize.ifBlank { state.physicalSize }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -195,7 +192,7 @@ fun QuickSettingsScreen(
             item {
                 SettingsCard {
                     LabeledRow(
-                        Icons.Default.GridView, AccentColors.Indigo, "Density (DPI)",
+                        Icons.Default.GridView, "Density (DPI)",
                         state.overrideDensity.ifBlank { state.physicalDensity }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -267,7 +264,7 @@ private fun ToggleGrid(
 
 @Composable
 private fun ToggleTile(spec: ToggleSpec, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val container = if (on) spec.tint.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerLow
+    val container = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -279,7 +276,7 @@ private fun ToggleTile(spec: ToggleSpec, on: Boolean, modifier: Modifier, onClic
         Icon(
             spec.icon,
             contentDescription = null,
-            tint = if (on) spec.tint else MaterialTheme.colorScheme.onSurfaceVariant
+            tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -293,7 +290,7 @@ private fun ToggleTile(spec: ToggleSpec, on: Boolean, modifier: Modifier, onClic
             Text(
                 if (on) "On" else "Off",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (on) spec.tint else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -316,9 +313,9 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun LabeledRow(icon: ImageVector, tint: Color, title: String, value: String) {
+private fun LabeledRow(icon: ImageVector, title: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon, tint, size = 36.dp)
+        IconBadge(icon, size = 36.dp)
         Spacer(Modifier.width(12.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)

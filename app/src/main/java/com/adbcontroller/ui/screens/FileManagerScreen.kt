@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,6 +17,9 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,11 +29,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.adbcontroller.ui.components.AccentColors
 import com.adbcontroller.ui.components.ConfirmDialog
 import com.adbcontroller.ui.components.IconBadge
 import com.adbcontroller.ui.components.TextInputDialog
 import com.adbcontroller.viewmodel.DeviceViewModel
+import com.adbcontroller.viewmodel.DirectoryListing
+import com.adbcontroller.viewmodel.DirectoryListing.Sort
 import com.adbcontroller.viewmodel.FileEntry
 
 private val quickPaths = listOf(
@@ -41,7 +48,7 @@ private val quickPaths = listOf(
     "/system" to "System"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun FileManagerScreen(
     viewModel: DeviceViewModel,
@@ -54,6 +61,28 @@ fun FileManagerScreen(
     val rootStatus by viewModel.rootStatus.collectAsState()
     val rootMode by viewModel.rootFileMode.collectAsState()
     val clipboard = LocalClipboardManager.current
+    var query by rememberSaveable(currentPath) { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(Sort.NAME) }
+    var showSort by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    val haptics = LocalHapticFeedback.current
+    var marked by remember(currentPath, rootMode) { mutableStateOf(emptySet<String>()) }
+    val selection = remember(files, marked) { files.filter { it.path in marked } }
+    val selecting = selection.isNotEmpty()
+    var confirmBatch by remember { mutableStateOf(false) }
+    var pendingArchive by remember { mutableStateOf(emptyList<FileEntry>()) }
+    val transfer by viewModel.transfer.collectAsState()
+    fun toggle(entry: FileEntry) {
+        marked = if (entry.path in marked) marked - entry.path else marked + entry.path
+    }
+    val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null && pendingArchive.isNotEmpty()) {
+            viewModel.downloadArchive(pendingArchive, uri)
+            marked = emptySet()
+        }
+        pendingArchive = emptyList()
+    }
 
     var selected by remember { mutableStateOf<FileEntry?>(null) }
     var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -74,11 +103,36 @@ fun FileManagerScreen(
         if (files.isEmpty()) viewModel.listFiles(currentPath)
     }
 
-    BackHandler(enabled = currentPath != "/") { viewModel.navigateUp() }
+    BackHandler(enabled = currentPath != "/" || selecting) {
+        if (selecting) marked = emptySet() else viewModel.navigateUp()
+    }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (selecting) {
+                TopAppBar(
+                    title = { Text("${selection.size} selected", style = MaterialTheme.typography.titleMedium) },
+                    navigationIcon = {
+                        IconButton(onClick = { marked = emptySet() }) { Icon(Icons.Default.Close, "Clear selection") }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            marked = DirectoryListing.visibleEntries(files, query, sort).map { it.path }.toSet()
+                        }) { Icon(Icons.Default.SelectAll, "Select all matches") }
+                        IconButton(onClick = {
+                            clipboard.setText(AnnotatedString(selection.joinToString("\n") { it.path }))
+                            marked = emptySet()
+                        }) { Icon(Icons.Default.ContentCopy, "Copy selected paths") }
+                        IconButton(
+                            enabled = transfer == null && !rootMode && selection.none { it.isDirectory || it.isLink || '\\' in it.name },
+                            onClick = { pendingArchive = selection; archive.launch("Selected files.zip") }
+                        ) { Icon(Icons.Default.Download, "Download selected files as ZIP") }
+                        IconButton(enabled = transfer == null, onClick = { confirmBatch = true }) {
+                            Icon(Icons.Default.DeleteOutline, "Delete selection", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+            } else TopAppBar(
                 title = {
                     Column {
                         Text(if (rootMode) "Files (root)" else "Files")
@@ -122,19 +176,28 @@ fun FileManagerScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!selecting) ExtendedFloatingActionButton(
                 onClick = { uploader.launch(arrayOf("*/*")) },
                 icon = { Icon(Icons.Default.Upload, contentDescription = null) },
                 text = { Text("Upload") }
             )
         }
     ) { padding ->
+        val searchText = query
+        val sortOrder = sort
+        val entries = files
+        val visibleFiles = remember(entries, searchText, sortOrder) {
+            DirectoryListing.visibleEntries(entries, searchText, sortOrder)
+        }
+        LaunchedEffect(currentPath, searchText, sortOrder) {
+            listState.scrollToItem(0)
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            LazyRow(
+            if (!selecting) LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -147,6 +210,54 @@ fun FileManagerScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier.padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    readOnly = selecting,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Search this folder") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty() && !selecting) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    }
+                )
+                Box {
+                    IconButton(onClick = { showSort = true }) {
+                        Icon(Icons.Default.Sort, contentDescription = "Sort files")
+                    }
+                    DropdownMenu(expanded = showSort, onDismissRequest = { showSort = false }) {
+                        Sort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(when (option) {
+                                        Sort.NAME -> "Name (A–Z)"
+                                        Sort.LARGEST -> "Largest first"
+                                        Sort.SMALLEST -> "Smallest first"
+                                    })
+                                },
+                                trailingIcon = {
+                                    if (option == sort) Icon(Icons.Default.Check, "Selected")
+                                },
+                                onClick = {
+                                    sort = option
+                                    showSort = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
             when {
@@ -156,16 +267,33 @@ fun FileManagerScreen(
                 !isLoading && files.isEmpty() -> EmptyState(
                     Icons.Default.FolderOpen, "Empty folder", "Nothing here yet"
                 )
+                !isLoading && visibleFiles.isEmpty() -> EmptyState(
+                    Icons.Default.Search, "No matches", "Try another name or clear the search"
+                )
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 96.dp)
                 ) {
-                    items(files, key = { it.path }) { file ->
+                    items(visibleFiles, key = { it.path }) { file ->
                         val (icon, tint) = fileVisual(file)
                         ListItem(
-                            modifier = Modifier.clickable {
-                                if (file.isDirectory) viewModel.listFiles(file.path) else selected = file
-                            },
+                            modifier = Modifier.combinedClickable(
+                                onLongClickLabel = "Select item",
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggle(file)
+                                },
+                                onClick = {
+                                    if (selecting) toggle(file)
+                                    else if (file.isDirectory) viewModel.listFiles(file.path)
+                                    else selected = file
+                                }
+                            ),
+                            colors = ListItemDefaults.colors(
+                                containerColor = if (file.path in marked) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surface
+                            ),
                             headlineContent = {
                                 Text(
                                     file.name,
@@ -187,7 +315,8 @@ fun FileManagerScreen(
                             },
                             leadingContent = { IconBadge(icon, tint) },
                             trailingContent = {
-                                IconButton(onClick = { selected = file }) {
+                                if (selecting) Checkbox(checked = file.path in marked, onCheckedChange = { toggle(file) })
+                                else IconButton(onClick = { selected = file }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${file.name}")
                                 }
                             }
@@ -196,6 +325,22 @@ fun FileManagerScreen(
                 }
             }
         }
+    }
+
+    if (confirmBatch && selecting) {
+        ConfirmDialog(
+            title = "Delete ${selection.size} items?",
+            message = "Permanently delete these items from $currentPath, including folder contents?\n\n" +
+                selection.take(4).joinToString("\n") { it.name } +
+                if (selection.size > 4) "\n…and ${selection.size - 4} more" else "",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteSelection(selection)
+                marked = emptySet()
+            },
+            onDismiss = { confirmBatch = false }
+        )
     }
 
     selected?.let { file ->
@@ -235,6 +380,10 @@ fun FileManagerScreen(
                             viewModel.installRemoteApk(file.path)
                         }
                     }
+                }
+                SheetAction(Icons.Default.Checklist, "Select multiple") {
+                    selected = null
+                    toggle(file)
                 }
                 SheetAction(Icons.Default.ContentCopy, "Copy path") {
                     clipboard.setText(AnnotatedString(file.path))
@@ -314,16 +463,18 @@ private fun EmptyState(icon: ImageVector, title: String, message: String) {
     }
 }
 
+@Composable
 private fun fileVisual(file: FileEntry): Pair<ImageVector, Color> {
-    if (file.isDirectory) return Icons.Default.Folder to AccentColors.Amber
-    return when (file.name.substringAfterLast('.', "").lowercase()) {
-        "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp" -> Icons.Default.Image to AccentColors.Pink
-        "mp4", "mkv", "webm", "3gp", "mov", "avi" -> Icons.Default.Movie to AccentColors.Purple
-        "mp3", "wav", "ogg", "m4a", "flac", "aac", "opus" -> Icons.Default.AudioFile to AccentColors.Orange
-        "apk", "apks", "xapk" -> Icons.Default.Android to AccentColors.Green
-        "zip", "rar", "7z", "tar", "gz", "xz" -> Icons.Default.FolderZip to AccentColors.Slate
-        "txt", "log", "md", "json", "xml", "csv", "prop", "conf" -> Icons.Default.Description to AccentColors.Blue
-        "pdf" -> Icons.Default.PictureAsPdf to AccentColors.Red
-        else -> Icons.AutoMirrored.Filled.InsertDriveFile to AccentColors.Slate
+    if (file.isDirectory) return Icons.Default.Folder to MaterialTheme.colorScheme.primary
+    val icon = when (file.name.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp" -> Icons.Default.Image
+        "mp4", "mkv", "webm", "3gp", "mov", "avi" -> Icons.Default.Movie
+        "mp3", "wav", "ogg", "m4a", "flac", "aac", "opus" -> Icons.Default.AudioFile
+        "apk", "apks", "xapk" -> Icons.Default.Android
+        "zip", "rar", "7z", "tar", "gz", "xz" -> Icons.Default.FolderZip
+        "txt", "log", "md", "json", "xml", "csv", "prop", "conf" -> Icons.Default.Description
+        "pdf" -> Icons.Default.PictureAsPdf
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile
     }
+    return icon to MaterialTheme.colorScheme.onSurfaceVariant
 }
